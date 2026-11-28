@@ -1,5 +1,7 @@
 import { resolvePoolCapabilities } from '../../utils/poolCapabilities.js';
+import { isPoolGroupId } from '../../utils/poolGroupUtils.js';
 import { fetchCompletePoolRosters } from '../../../shared/fetchCompletePoolRosters.js';
+import { isReservedPoolTypeId } from '../../../shared/poolIdValidation.js';
 import { isWorkbenchPoolUnopened } from '../../../shared/workbenchPoolAvailability.js';
 
 export const SCREENSHOT_TYPES = [
@@ -42,4 +44,17 @@ export async function loadWorkbenchRosters(pools) {
   const rosters = await fetchCompletePoolRosters(pools.map(pool => pool.id), { signal: AbortSignal.timeout(30000) });
   return pools.map(pool => ({ ...pool, rosterEntityIds: rosters[pool.id].map(row => String(row.character_id)),
     rosterUpEntityIds: rosters[pool.id].filter(row => row.is_up).map(row => String(row.character_id)) }));
+}
+
+export function isWorkbenchCatalogPool(pool) {
+  const id = pool?.id;
+  return Boolean(id) && !isReservedPoolTypeId(id) && !isPoolGroupId(id) && !String(id).startsWith('group_');
+}
+
+export async function loadWorkbenchCatalog(accountPools, options) {
+  const { loadAllPoolsForCatalog, mergePoolCollections } = await import('../../services/poolReadService.js');
+  const catalog = await loadAllPoolsForCatalog(options);
+  if (!catalog.length) throw new Error('未能读取完整卡池目录，请重试。');
+  const pools = mergePoolCollections(catalog, accountPools).filter(isWorkbenchCatalogPool);
+  return loadWorkbenchRosters(pools);
 }

@@ -42,12 +42,16 @@ export function prepareStatisticsContinuity({ history = [], pools = [], exclusio
   const gaps = [...missing.values()].map(row => {
     const pool = poolsById.get(poolId(row));
     const starts = [time(row.history_start_at), time(pool?.start_time)].filter(Boolean);
-    const ends = [time(row.history_end_at), time(pool?.end_time)].filter(Boolean);
+    const poolEnd = time(pool?.end_time);
+    const ends = [time(row.history_end_at), poolEnd].filter(Boolean);
     const start = starts.length ? Math.min(...starts) : -Infinity;
     const end = ends.length ? Math.max(...ends) : Infinity;
+    // A whole-pool personal ledger can omit dates, but its gap cannot extend
+    // beyond a known banner period unless the ledger provides a later bound.
+    const unbounded = row.history_time_unknown && (audience !== 'personal' || !poolEnd);
     return { account: accountKey(row), scope: pool ? pityScope(pool) : null, cumulativeScope: cumulativeScopeByPool.get(poolId(row)),
       character: !pool || resolvePoolCapabilities(pool).entityType !== 'weapon',
-      start, end: row.history_time_unknown ? Infinity : Math.max(start, end), poolId: poolId(row) };
+      start, end: unbounded ? Infinity : Math.max(start, end), poolId: poolId(row) };
   });
   const byAccount = Map.groupBy(gaps, gap => gap.account);
   const annotatedRows = new Map();

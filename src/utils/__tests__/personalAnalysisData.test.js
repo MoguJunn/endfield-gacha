@@ -69,6 +69,29 @@ describe('private analysis with manual data', () => {
     expect(scope.dashboard.views[pool.id].includeFree.stats.totalSixStar).toBe(0);
   });
 
+  it.each([
+    ['2025-12-31T23:59:59Z', 2],
+    [null, null],
+  ])('uses a prior whole-pool ledger deadline of %s to bound unknown pity', (priorEnd, expectedInterval) => {
+    const previousPool = { ...pool, id: 'special_previous', pool_id: 'special_previous',
+      start_time: '2025-12-01T00:00:00Z', end_time: priorEnd };
+    const previousLedger = { ...ledger(), pool_id: previousPool.id, time_precision: 'unknown',
+      values: { drawMethod: 'normal', coverageMode: 'pool', totalPulls: 40 } };
+    const six = { rarity: 6, character_id: 'six', name: '甲' };
+    const history = [
+      pull('free-six', { ...six, is_free: true, timestamp: '2026-01-03T00:00:00Z' }),
+      pull('first-paid-six', { ...six, timestamp: '2026-01-04T00:00:00Z' }),
+      pull('paid-four', { timestamp: '2026-01-05T00:00:00Z' }),
+      pull('second-paid-six', { ...six, timestamp: '2026-01-06T00:00:00Z' }),
+    ];
+    const scope = build(history, [previousLedger], { pools: [previousPool, pool] }).scopes[0].payload;
+    const [timeline] = scope.dashboard.timelineViews['zh-CN'][pool.id];
+    const [secondPaid, firstPaid, free] = timeline.entries;
+    expect(firstPaid).toMatchObject({ pulls: null, unknownInheritedPity: true });
+    expect(secondPaid.pulls).toBe(expectedInterval);
+    expect(free.pulls).toBe(1);
+  });
+
   it('isolates identical game UIDs on different servers and ignores another owner', () => {
     const other = { ...ledger(), entry_id: 'other', user_id: 'someone' };
     const scope = build([pull('other-server', { server_id: '2', server_scope: '2' })], [ledger(), other]).scopes;

@@ -8,11 +8,10 @@ import { ACCOUNT_RECOVERY_QQ_GROUP, ENGLISH_COMMUNITY_DISCORD_URL } from '../../
 import { characterCache } from '../../utils/characterUtils.js';
 import { isGameAccountSelectionMatch, normalizeGameAccountServerId } from '../../utils/gameAccountMetadata.js';
 import { isContributorDemoUser } from '../../dev/contributorDemoMode.js';
-import { isReservedPoolTypeId } from '../../../shared/poolIdValidation.js';
 import WorkbenchAccountEditor from './WorkbenchAccountEditor.jsx';
 import WorkbenchDialog from './WorkbenchDialog.jsx';
 import WorkbenchBetaBadge from '../import/WorkbenchBetaBadge.jsx';
-import { loadWorkbenchRosters } from './workbenchCatalog.js';
+import { isWorkbenchCatalogPool, loadWorkbenchCatalog } from './workbenchCatalog.js';
 import './workbench.css';
 
 const ImportManager = lazy(() => import('../import/ImportManager.jsx'));
@@ -87,18 +86,20 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
     () => (selectedUid ? { gameUid: selectedUid, serverScope: selectedServer } : confirmedScope),
     [selectedUid, selectedServer, confirmedScope]
   );
-  const catalogPools = useMemo(() => (allPools || []).filter(pool => !isReservedPoolTypeId(pool.id) && !String(pool.id).startsWith('group_')), [allPools]);
-  const currentRoster = rosterResult?.source === catalogPools && rosterResult.retry === rosterRetry ? rosterResult : null;
-  const pools = currentRoster?.pools || catalogPools;
+  const accountPools = useMemo(() => (allPools || []).filter(isWorkbenchCatalogPool), [allPools]);
+  const currentRoster = rosterResult?.source === accountPools && rosterResult.retry === rosterRetry ? rosterResult : null;
+  const pools = currentRoster?.pools || accountPools;
   const rosterError = currentRoster?.error || '';
-  const catalogReady = pools.length > 0 && pools.every(pool => Array.isArray(pool.rosterEntityIds)) && !rosterError;
+  const catalogReady = Boolean(currentRoster?.pools?.length);
+  const canLoadCatalog = Boolean(user && !isContributorDemoUser(user));
   useEffect(() => {
+    if (!canLoadCatalog) return undefined;
     let active = true;
-    if (!catalogPools.length || catalogPools.every(pool => Array.isArray(pool.rosterEntityIds))) return undefined;
-    loadWorkbenchRosters(catalogPools).then(next => { if (active) setRosterResult({ source: catalogPools, retry: rosterRetry, pools: next }); })
-      .catch(failure => { if (active) setRosterResult({ source: catalogPools, retry: rosterRetry, error: failure.message }); });
+    loadWorkbenchCatalog(accountPools, { forceRefresh: rosterRetry > 0 })
+      .then(next => { if (active) setRosterResult({ source: accountPools, retry: rosterRetry, pools: next }); })
+      .catch(failure => { if (active) setRosterResult({ source: accountPools, retry: rosterRetry, error: failure.message }); });
     return () => { active = false; };
-  }, [catalogPools, rosterRetry]);
+  }, [accountPools, canLoadCatalog, rosterRetry]);
 
   // Refreshing analysis may temporarily clear its account manifest. Keep the
   // explicitly displayed editing scope until the user chooses another account.
