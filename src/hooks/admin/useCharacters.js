@@ -486,16 +486,23 @@ export function useCharacters({
     if (!ensureSuperAdmin()) return;
     if (selectedIds.size === 0) return;
 
-    const confirmMsg = `确定要删除选中的 ${selectedIds.size} 个${activeTab === 'character' ? '角色' : '武器'}吗？此操作不可恢复！`;
+    if (selectedIds.size > 500) {
+      showToast('一次最多删除 500 个项目。', 'warning');
+      return;
+    }
+    const hiddenCount = selectedIds.size - filteredCharacters.filter(item => selectedIds.has(item.id)).length;
+    const confirmMsg = `确定要删除选中的 ${selectedIds.size} 个${activeTab === 'character' ? '角色' : '武器'}吗？${hiddenCount ? `其中 ${hiddenCount} 个被当前筛选隐藏。` : ''}此操作不可恢复！`;
     if (!window.confirm(confirmMsg)) return;
 
     setActionLoading('batch-delete');
 
-    const { success, error } = await service.batchDeleteCharacters(Array.from(selectedIds));
+    const { success, deletedIds, missingIds = [], error } = await service.batchDeleteCharacters(Array.from(selectedIds));
 
     if (success) {
       await invalidateCache('characters', 'admin:character:batch-delete');
-      showToast(`成功删除 ${selectedIds.size} 个项目`, 'success');
+      const deletedCount = deletedIds?.length ?? selectedIds.size;
+      showToast(`删除 ${deletedCount} 个项目${missingIds.length ? `，${missingIds.length} 个已不存在` : ''}`,
+        missingIds.length ? 'warning' : 'success');
       setSelectedIds(new Set());
       await loadCharacters();
     } else {
@@ -503,12 +510,16 @@ export function useCharacters({
     }
 
     setActionLoading(null);
-  }, [activeTab, ensureSuperAdmin, invalidateCache, loadCharacters, selectedIds, service, showToast]);
+  }, [activeTab, ensureSuperAdmin, filteredCharacters, invalidateCache, loadCharacters, selectedIds, service, showToast]);
 
   // 打开批量编辑对话框
   const openBatchEditDialog = useCallback(() => {
     if (selectedIds.size === 0) {
       showToast('请先选择要编辑的项目', 'warning');
+      return;
+    }
+    if (selectedIds.size > 500) {
+      showToast('一次最多编辑 500 个项目。', 'warning');
       return;
     }
     setBatchEditForm(INITIAL_BATCH_EDIT_FORM);
@@ -528,17 +539,20 @@ export function useCharacters({
 
     setActionLoading('batch-edit');
 
-    const { success, updateCount, error } = await service.batchUpdateCharacters(
+    const { success, updateCount, failedIds = [], missingIds = [], error } = await service.batchUpdateCharacters(
       Array.from(selectedIds),
       batchEditForm
     );
 
     if (success) {
-      await invalidateCache('characters', 'admin:character:batch-update');
-      showToast(`成功更新 ${updateCount} 个项目`, 'success');
-      setSelectedIds(new Set());
+      if (updateCount) await invalidateCache('characters', 'admin:character:batch-update');
+      const receipt = [`更新 ${updateCount} 个项目`];
+      if (failedIds.length) receipt.push(`${failedIds.length} 个失败`);
+      if (missingIds.length) receipt.push(`${missingIds.length} 个已不存在`);
+      showToast(receipt.join('，'), failedIds.length || missingIds.length ? 'warning' : 'success');
+      setSelectedIds(new Set(failedIds));
       await loadCharacters();
-      closeBatchEditDialog();
+      if (!failedIds.length) closeBatchEditDialog();
     } else {
       showToast('批量编辑失败: ' + error.message, 'error');
     }

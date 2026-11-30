@@ -841,7 +841,7 @@ export const usePools = (showToast, {
 
       setActionLoading(pool.pool_id);
 
-      const result = await service.deletePool(pool.pool_id);
+      const result = await service.deletePool(pool.pool_id, pool.updated_at);
       if (result.success) {
         showToast('卡池已删除', 'success');
         await loadPoolsData();

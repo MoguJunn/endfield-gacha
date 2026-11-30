@@ -77,8 +77,26 @@ export function getBearerToken(req) {
 }
 
 export async function findAuthUserByEmail(adminClient, normalizedEmail) {
-  const users = await listAllAuthUsers(adminClient);
-  return users.find((user) => String(user?.email || '').toLowerCase() === normalizedEmail) || null;
+  const { data: userId, error } = await adminClient.rpc('find_auth_account_by_email', { p_email: normalizedEmail });
+  if (error) throw error;
+  return userId ? loadAuthUserById(adminClient, userId) : null;
+}
+
+export async function readAdminUserDirectory(adminClient, params) {
+  const role = String(params.get('role') || 'all');
+  const sort = String(params.get('sort') || 'created_at');
+  const page = Math.min(1_000_000, Math.max(1, Number.parseInt(params.get('page'), 10) || 1));
+  const limit = Math.min(200, Math.max(1, Number.parseInt(params.get('limit'), 10) || 100));
+  const { data, error } = await adminClient.rpc('read_admin_user_directory', {
+    p_search: String(params.get('q') || '').trim().slice(0, 320),
+    p_role: ['user', 'admin', 'super_admin'].includes(role) ? role : 'all',
+    p_sort: ['username', 'email', 'role', 'last_seen_at', 'created_at'].includes(sort) ? sort : 'created_at',
+    p_ascending: params.get('direction') === 'asc',
+    p_page: page,
+    p_limit: limit,
+  });
+  if (error) throw error;
+  return { users: data.users, page, limit, total: data.total };
 }
 
 export async function loadAuthUserById(adminClient, userId) {

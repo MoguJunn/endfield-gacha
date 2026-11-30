@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useAuthStore } from '../../stores';
 import { validateUserData } from '../../utils/validators';
 import {
@@ -39,16 +39,51 @@ export function useAdminData(showToast, activeMenu = 'automation') {
   const userRole = useAuthStore(state => state.userRole);
 
   // 数据状态
-  const [users, setUsers] = useState([]);
+  const [directory, setDirectory] = useState({ users: [], total: 0, page: 1, limit: 100 });
+  const [directoryOptions, setDirectoryOptions] = useState({ q: '', role: 'all', sort: 'created_at', direction: 'desc', page: 1 });
+  const [directoryState, setDirectoryState] = useState({ loading: true, error: '' });
+  const [directoryReload, setDirectoryReload] = useState(0);
+  const directoryRequest = useRef({ sequence: 0 }).current;
   const [announcements, setAnnouncements] = useState([]);
   const [accountRecoveryRequests, setAccountRecoveryRequests] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(null);
-  const [loadedSections, setLoadedSections] = useState({
-    users: false,
-    announcements: false,
-    accountRecovery: false,
-  });
+  const [sectionStates, setSectionStates] = useState({});
+  const requests = useRef(new Map());
+  const loadedSections = useRef(new Set());
+  const section = activeMenu;
+  const requiresList = ['announcements', 'accountRecovery'].includes(section);
+  const sectionState = sectionStates[section];
+  const showDirectory = activeMenu === 'users' || activeMenu === 'userData';
+
+  const reloadDirectory = useCallback(async () => {
+    if (!user || userRole !== 'super_admin' || !showDirectory) return;
+    const ticket = ++directoryRequest.sequence;
+    setDirectoryState({ loading: true, error: '' });
+    try {
+      const result = await userService.loadUsers(directoryOptions);
+      if (directoryRequest.sequence !== ticket) return;
+      if (result.page > 1 && !result.users.length) {
+        setDirectoryOptions(previous => ({ ...previous, page: Math.max(1, Math.ceil(result.total / result.limit)) }));
+        return;
+      }
+      setDirectory(result);
+      setDirectoryState({ loading: false, error: '' });
+    } catch (error) {
+      if (directoryRequest.sequence === ticket) setDirectoryState({ loading: false, error: error.message });
+    }
+  }, [directoryOptions, directoryRequest, showDirectory, user, userRole]);
+
+  useEffect(() => {
+    if (!showDirectory) return undefined;
+    const timer = setTimeout(reloadDirectory, 160);
+    return () => { clearTimeout(timer); ++directoryRequest.sequence; };
+  }, [directoryReload, directoryRequest, reloadDirectory, showDirectory]);
+
+  const updateDirectory = useCallback((patch) => {
+    ++directoryRequest.sequence;
+    setDirectoryState({ loading: true, error: '' });
+    setDirectoryOptions(previous => ({ ...previous, page: 1, ...patch }));
+  }, [directoryRequest]);
 
   const ensureSuperAdmin = useCallback(() => {
     if (userRole !== 'super_admin') {
@@ -59,93 +94,31 @@ export function useAdminData(showToast, activeMenu = 'automation') {
   }, [userRole, showToast]);
 
   const loadAdminData = useCallback(async (force = false) => {
-    if (!user || userRole !== 'super_admin') {
-      setUsers([]);
-      setAnnouncements([]);
-      setAccountRecoveryRequests([]);
-      setLoadedSections({
-        users: false,
-        announcements: false,
-        accountRecovery: false,
-      });
-      setLoading(false);
-      return;
+    if (!user || userRole !== 'super_admin' || !requiresList) return;
+    if (!force && (loadedSections.current.has(section) || requests.current.has(section))) return;
+
+    const ticket = Symbol(section);
+    requests.current.set(section, ticket);
+    setSectionStates(previous => ({ ...previous, [section]: { loading: true } }));
+    const [load, publish] = {
+      announcements: [announcementService.loadAnnouncements, setAnnouncements],
+      accountRecovery: [accountRecoveryService.loadAccountRecoveryRequests, setAccountRecoveryRequests],
+    }[section];
+
+    try {
+      const result = await load();
+      if (requests.current.get(section) !== ticket) return;
+      publish(result);
+      loadedSections.current.add(section);
+      setSectionStates(previous => ({ ...previous, [section]: { loading: false } }));
+    } catch (error) {
+      if (requests.current.get(section) !== ticket) return;
+      loadedSections.current.delete(section);
+      setSectionStates(previous => ({ ...previous, [section]: { loading: false, error: error.message } }));
+    } finally {
+      if (requests.current.get(section) === ticket) requests.current.delete(section);
     }
-
-    const requiredSections = [];
-    if (activeMenu === 'users' || activeMenu === 'userData') {
-      requiredSections.push('users');
-    }
-    if (activeMenu === 'announcements') {
-      requiredSections.push('announcements');
-    }
-    if (activeMenu === 'accountRecovery') {
-      requiredSections.push('accountRecovery');
-    }
-
-    const sectionsToFetch = requiredSections.filter((section) => force || !loadedSections[section]);
-    if (sectionsToFetch.length === 0) {
-      setLoading(false);
-      return;
-    }
-
-    setLoading(true);
-
-    const results = await Promise.allSettled(sectionsToFetch.map(async (section) => {
-      switch (section) {
-        case 'users': {
-          const result = await userService.loadUsers();
-          setUsers(result);
-          break;
-        }
-        case 'announcements': {
-          const result = await announcementService.loadAnnouncements();
-          setAnnouncements(result);
-          break;
-        }
-        case 'accountRecovery': {
-          const result = await accountRecoveryService.loadAccountRecoveryRequests();
-          setAccountRecoveryRequests(result);
-          break;
-        }
-        default:
-          break;
-      }
-
-      return section;
-    }));
-
-    const failedSections = [];
-    const loadedSectionNames = [];
-
-    results.forEach((result, index) => {
-      const section = sectionsToFetch[index];
-      const labelMap = {
-        users: '用户',
-        announcements: '公告',
-        accountRecovery: '账号恢复',
-      };
-
-      if (result.status === 'fulfilled') {
-        loadedSectionNames.push(section);
-      } else {
-        failedSections.push(labelMap[section] || section);
-      }
-    });
-
-    if (loadedSectionNames.length > 0) {
-      setLoadedSections((prev) => loadedSectionNames.reduce((next, section) => ({
-        ...next,
-        [section]: true,
-      }), prev));
-    }
-
-    if (failedSections.length > 0) {
-      showToast(`后台数据部分加载失败：${failedSections.join('、')}`, 'warning');
-    }
-
-    setLoading(false);
-  }, [activeMenu, loadedSections, showToast, user, userRole]);
+  }, [requiresList, section, user, userRole]);
 
   // 加载所有数据
   useEffect(() => {
@@ -180,19 +153,13 @@ export function useAdminData(showToast, activeMenu = 'automation') {
 
     try {
       if (editingUser) {
-        const updatedProfile = await userService.updateUserProfile(editingUser.id, userForm);
-
-        setUsers(prev => prev.map(u =>
-          u.id === editingUser.id
-            ? { ...u, ...(updatedProfile || {}), username: userForm.username, role: userForm.role }
-            : u
-        ));
+        await userService.updateUserProfile(editingUser.id, userForm);
         showToast('用户已更新', 'success');
       } else {
         await userService.createUser(userForm);
-        await loadAdminData(true);
         showToast('用户已创建', 'success');
       }
+      setDirectoryReload(value => value + 1);
 
       onSuccess?.();
     } catch (error) {
@@ -200,7 +167,7 @@ export function useAdminData(showToast, activeMenu = 'automation') {
     } finally {
       setActionLoading(null);
     }
-  }, [ensureSuperAdmin, loadAdminData, showToast]);
+  }, [ensureSuperAdmin, showToast]);
 
   const deleteUser = useCallback(async (user) => {
     if (!ensureSuperAdmin()) return;
@@ -216,20 +183,30 @@ export function useAdminData(showToast, activeMenu = 'automation') {
 
     setActionLoading(user.id);
 
-    const backupUsers = [...users];
-
-    setUsers(prev => prev.filter(u => u.id !== user.id));
-
     try {
       await userService.deleteUser(user.id);
+      setDirectoryReload(value => value + 1);
       showToast('用户已删除', 'success');
     } catch (error) {
-      setUsers(backupUsers);
       showToast('删除用户失败: ' + error.message, 'error');
     } finally {
       setActionLoading(null);
     }
-  }, [users, ensureSuperAdmin, showToast]);
+  }, [ensureSuperAdmin, showToast]);
+
+  const repairProfile = useCallback(async (userId) => {
+    if (!ensureSuperAdmin()) return;
+    setActionLoading(userId);
+    try {
+      await userService.repairUserProfile(userId);
+      setDirectoryReload(value => value + 1);
+      showToast('已补建用户资料', 'success');
+    } catch (error) {
+      showToast(error.message, 'error');
+    } finally {
+      setActionLoading(null);
+    }
+  }, [ensureSuperAdmin, showToast]);
 
   const resetUserPassword = useCallback(async (user, temporaryPassword, onSuccess) => {
     if (!ensureSuperAdmin()) return;
@@ -376,10 +353,13 @@ export function useAdminData(showToast, activeMenu = 'automation') {
 
   return {
     // 数据状态
-    users,
+    users: directory.users,
+    directory: { ...directory, ...directoryState, options: directoryOptions, update: updateDirectory, reload: reloadDirectory },
+    repairProfile,
     announcements,
     accountRecoveryRequests,
-    loading,
+    loading: Boolean(requiresList && (!sectionState || sectionState.loading)),
+    loadError: requiresList ? sectionState?.error : null,
     actionLoading,
     reloadAdminData: loadAdminData,
 

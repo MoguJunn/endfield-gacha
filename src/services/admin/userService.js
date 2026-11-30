@@ -23,12 +23,13 @@ async function buildAdminHeaders(baseHeaders = {}) {
   return headers;
 }
 
-export async function loadUsers() {
+export async function loadUsers(options) {
   const headers = await buildAdminHeaders({
     Accept: 'application/json',
   });
 
-  const response = await fetchWithTimeout('/api/admin-users', {
+  const endpoint = options ? `/api/admin-users?${new URLSearchParams(options)}` : '/api/admin-users';
+  const response = await fetchWithTimeout(endpoint, {
     method: 'GET',
     credentials: 'same-origin',
     headers,
@@ -42,7 +43,18 @@ export async function loadUsers() {
     throw new Error(result?.error || '加载用户列表失败');
   }
 
-  return Array.isArray(result?.users) ? result.users : [];
+  const users = Array.isArray(result?.users) ? result.users : [];
+  return options ? { users, total: result.total, page: result.page, limit: result.limit } : users;
+}
+
+export async function repairUserProfile(userId) {
+  const headers = await buildAdminHeaders({ Accept: 'application/json', 'Content-Type': 'application/json' });
+  const { response, data } = await fetchJsonWithTimeout('/api/admin-users', {
+    method: 'POST', credentials: 'same-origin', headers,
+    body: JSON.stringify({ action: 'repairProfile', userId }),
+  }, { label: 'admin-repair-profile', retries: 0 });
+  if (!response.ok || data?.success !== true) throw new Error(data?.error || '补建用户资料失败');
+  return data.profile;
 }
 
 export async function updateUserProfile(userId, userForm) {

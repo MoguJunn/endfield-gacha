@@ -63,7 +63,16 @@ export async function resolveBearerRequestUser(req, {
     };
   }
 
-  const { data: userData, error: userError } = await callerClient.auth.getUser(token);
+  let lookup;
+  try {
+    lookup = await callerClient.auth.getUser(token);
+  } catch {
+    return { ok: false, status: 503, error: 'Auth temporarily unavailable', code: 'auth_user_lookup_failed' };
+  }
+  const { data: userData, error: userError } = lookup;
+  if (userError && (Number(userError.status) >= 500 || userError.name === 'AuthRetryableFetchError')) {
+    return { ok: false, status: 503, error: 'Auth temporarily unavailable', code: 'auth_user_lookup_failed' };
+  }
   if (userError || !userData?.user?.id) {
     return {
       ok: false,
@@ -205,12 +214,14 @@ export async function resolveAuthenticatedRequestUser(req, {
     }
   }
 
-  const siteSession = adminClient
-    ? await loadSiteSession(adminClient, {
-      req,
-      touch,
-    }).catch(() => null)
-    : null;
+  let siteSession = null;
+  if (adminClient) {
+    try {
+      siteSession = await loadSiteSession(adminClient, { req, touch });
+    } catch {
+      return { ok: false, status: 503, error: 'Session temporarily unavailable', code: 'site_session_unavailable' };
+    }
+  }
 
   if (siteSession?.authenticated && siteSession.user?.id) {
     if (bearerResult?.user?.id && bearerResult.user.id !== siteSession.user.id) {
@@ -222,6 +233,10 @@ export async function resolveAuthenticatedRequestUser(req, {
       };
     }
     return buildSiteSessionAuthResult(siteSession, adminClient, bearerResult);
+  }
+
+  if (siteSession?.ok === false) {
+    return { ok: false, status: 503, error: 'Session temporarily unavailable', code: 'site_session_unavailable' };
   }
 
   if (siteSession?.code === 'temporary_password_expired') {

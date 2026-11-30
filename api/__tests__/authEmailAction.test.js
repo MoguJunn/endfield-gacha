@@ -281,12 +281,13 @@ describe('api/auth-email-action handler', () => {
   it('allows registration when auth mail delivery is disabled and marks email verification required', async () => {
     const adminClient = createAdminClient();
     mocks.getSupabaseAdminClient.mockReturnValue(adminClient);
+    const passwordWithSpaces = '  StrongPass123  ';
 
     const req = createRequest({
       body: {
         action: 'register_confirmation',
         email: 'User@Example.com',
-        password: 'StrongPass123',
+        password: passwordWithSpaces,
       },
     });
     const res = createJsonResponseRecorder();
@@ -304,7 +305,7 @@ describe('api/auth-email-action handler', () => {
     });
     expect(adminClient.__mocks.createUser).toHaveBeenCalledWith({
       email: 'user@example.com',
-      password: 'StrongPass123',
+      password: passwordWithSpaces,
       email_confirm: true,
       user_metadata: {
         username: 'user',

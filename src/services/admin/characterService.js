@@ -110,14 +110,14 @@ export async function deleteCharacter(characterId) {
 
 export async function batchDeleteCharacters(characterIds) {
   try {
-    await requestAdminCharacters({
+    const result = await requestAdminCharacters({
       method: 'DELETE',
       body: {
         characterIds,
       },
       label: 'admin-character-delete',
     });
-    return { success: true, error: null };
+    return { success: true, deletedIds: result.deletedIds, missingIds: result.missingIds, error: null };
   } catch (error) {
     return { success: false, error };
   }
@@ -137,6 +137,9 @@ export async function batchUpdateCharacters(characterIds, batchEditForm) {
     return {
       success: true,
       updateCount: Number(result.updateCount) || 0,
+      updatedIds: result.updatedIds,
+      failedIds: result.failedIds,
+      missingIds: result.missingIds,
       error: null,
     };
   } catch (error) {

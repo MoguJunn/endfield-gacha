@@ -1107,13 +1107,15 @@ export async function loadSiteSession(adminClient, {
 } = {}) {
   const secure = isSecureRequest(req, env);
   const config = getSiteSessionConfig(env, { secure });
-  if (!config.secret || !adminClient?.from) {
-    return { ok: false, authenticated: false, code: 'site_session_unavailable' };
-  }
-
   const cookies = parseCookieHeader(req?.headers?.cookie || '');
   const token = cookies[config.sessionCookieName];
   const refreshToken = cookies[config.refreshCookieName];
+  if (!token && !(refreshToken && res)) {
+    return { ok: true, authenticated: false, code: 'site_session_missing' };
+  }
+  if (!config.secret || !adminClient?.from) {
+    return { ok: false, authenticated: false, code: 'site_session_unavailable' };
+  }
 
   let sessionRow = null;
   let lookupError = null;

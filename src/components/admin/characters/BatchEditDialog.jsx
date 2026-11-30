@@ -14,6 +14,8 @@ import { Save, X, Package } from 'lucide-react';
 const BatchEditDialog = ({
   show,
   selectedCount,
+  hiddenSelectedCount = 0,
+  selectedItems = [],
   batchEditForm,
   setBatchEditForm,
   actionLoading,
@@ -29,13 +31,14 @@ const BatchEditDialog = ({
 
       {/* 对话框 */}
       <div className="fixed inset-4 md:inset-auto md:top-1/2 md:left-1/2 md:-translate-x-1/2 md:-translate-y-1/2 md:w-full md:max-w-2xl z-50">
-        <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 max-h-full overflow-y-auto">
+        <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 max-h-[calc(100dvh-2rem)] overflow-y-auto">
           {/* 对话框标题 */}
           <div className="flex items-center justify-between p-4 border-b border-zinc-200 dark:border-zinc-800">
             <h3 className="text-lg font-bold text-slate-700 dark:text-zinc-300">
               批量编辑 ({selectedCount} 项)
             </h3>
             <button
+              aria-label="关闭批量编辑"
               onClick={onClose}
               className="text-slate-400 hover:text-slate-600 dark:text-zinc-500 dark:hover:text-zinc-300"
             >
@@ -45,6 +48,17 @@ const BatchEditDialog = ({
 
           {/* 表单内容 */}
           <div className="p-4 space-y-4">
+            {hiddenSelectedCount > 0 && (
+              <p role="status" className="text-sm text-amber-700 dark:text-amber-300">
+                当前筛选隐藏了 {hiddenSelectedCount} 个已选项目，保存时也会修改这些项目。
+              </p>
+            )}
+            <details className="text-sm text-slate-700 dark:text-zinc-300">
+              <summary className="cursor-pointer">查看全部已选项目（{selectedCount} 项）</summary>
+              <ul className="mt-2 max-h-40 overflow-y-auto pl-5 list-disc">
+                {selectedItems.map(item => <li key={item.id}>{item.name} <span className="font-mono text-xs">{item.id}</span></li>)}
+              </ul>
+            </details>
             {/* 提示信息 */}
             <div className="p-3 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded text-sm">
               <p className="text-blue-700 dark:text-blue-300">

@@ -1,4 +1,5 @@
 import React, { Suspense, lazy } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Shield, RefreshCw, ChevronRight, Users, Database, Layers, Star, Bell, Settings, KeyRound, Bot, Globe, Activity, Mail, MessageSquare, AlertTriangle, Gift } from 'lucide-react';
 import { useAdminData, useUserDataViewer } from '../hooks/admin';
 import { isContributorDemoUser } from '../dev/contributorDemoMode.js';
@@ -44,7 +45,15 @@ const AdminPanelFallback = () => (
 );
 
 const LiveAdminPanel = React.memo(({ user, userRole, showToast, addDurableNotification }) => {
-  const [activeMenu, setActiveMenu] = React.useState('siteHealth');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedMenu = searchParams.get('menu');
+  const activeMenu = MENU_ITEMS.some(item => item.id === requestedMenu) ? requestedMenu : 'siteHealth';
+  const setActiveMenu = (menu) => {
+    if (menu === activeMenu || !MENU_ITEMS.some(item => item.id === menu)) return;
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.set('menu', menu);
+    setSearchParams(nextParams);
+  };
 
   // 使用拆分后的 hooks
   const adminData = useAdminData(showToast, activeMenu);
@@ -52,9 +61,12 @@ const LiveAdminPanel = React.memo(({ user, userRole, showToast, addDurableNotifi
 
   const {
     users,
+    directory,
+    repairProfile,
     announcements,
     accountRecoveryRequests,
     loading,
+    loadError,
     actionLoading,
     saveUser,
     deleteUser,
@@ -73,6 +85,7 @@ const LiveAdminPanel = React.memo(({ user, userRole, showToast, addDurableNotifi
     userHistory,
     userHistoryMeta,
     userDataLoading,
+    userDataError,
     expandedPools,
     actionLoading: userDataActionLoading,
     loadUserData,
@@ -82,19 +95,17 @@ const LiveAdminPanel = React.memo(({ user, userRole, showToast, addDurableNotifi
     getPoolRecords,
     handleDeleteUserData,
     handleDeletePoolRecords,
-    handleDeletePool,
   } = userDataViewer;
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center py-20">
-        <RefreshCw size={24} className="animate-spin text-slate-400 dark:text-zinc-500" />
-      </div>
-    );
-  }
 
   // 渲染当前面板内容
   const renderContent = () => {
+    if (loading) return <AdminPanelFallback />;
+    if (loadError) return (
+      <div role="alert" className="space-y-3">
+        <p>{loadError}</p>
+        <button type="button" className="underline" onClick={reloadAdminData}>重试</button>
+      </div>
+    );
     switch (activeMenu) {
       case 'siteHealth':
         return <SiteHealthPanel showToast={showToast} onNavigate={setActiveMenu} />;
@@ -106,6 +117,8 @@ const LiveAdminPanel = React.memo(({ user, userRole, showToast, addDurableNotifi
         return (
           <UsersPanel
             users={users}
+            directory={directory}
+            onRepairProfile={repairProfile}
             actionLoading={actionLoading}
             onSaveUser={saveUser}
             onDeleteUser={deleteUser}
@@ -117,11 +130,13 @@ const LiveAdminPanel = React.memo(({ user, userRole, showToast, addDurableNotifi
         return (
           <UserDataPanel
             users={users}
+            directory={directory}
             selectedUserId={selectedUserId}
             userPools={userPools}
             userHistory={userHistory}
             userHistoryMeta={userHistoryMeta}
             userDataLoading={userDataLoading}
+            userDataError={userDataError}
             expandedPools={expandedPools}
             actionLoading={userDataActionLoading}
             onLoadUserData={loadUserData}
@@ -131,7 +146,6 @@ const LiveAdminPanel = React.memo(({ user, userRole, showToast, addDurableNotifi
             getPoolRecords={getPoolRecords}
             onDeleteUserData={handleDeleteUserData}
             onDeletePoolRecords={handleDeletePoolRecords}
-            onDeletePool={handleDeletePool}
           />
         );
 
@@ -155,6 +169,7 @@ const LiveAdminPanel = React.memo(({ user, userRole, showToast, addDurableNotifi
       case 'announcements':
         return (
           <AnnouncementsPanel
+            ownerId={user.id}
             announcements={announcements}
             actionLoading={actionLoading}
             onSaveAnnouncement={saveAnnouncement}
@@ -235,6 +250,7 @@ const LiveAdminPanel = React.memo(({ user, userRole, showToast, addDurableNotifi
               return (
                 <button
                   key={item.id}
+                  aria-current={isActive ? 'page' : undefined}
                   onClick={() => setActiveMenu(item.id)}
                   className={`w-full flex items-center justify-between px-4 py-3 text-left transition-colors ${
                     isActive
@@ -273,5 +289,5 @@ export default function AdminPanel(props) {
   if (isContributorDemoUser(props.user)) {
     return <ContributorDemoAdminPanel showToast={props.showToast} />;
   }
-  return <LiveAdminPanel {...props} />;
+  return <LiveAdminPanel key={props.user?.id} {...props} />;
 }

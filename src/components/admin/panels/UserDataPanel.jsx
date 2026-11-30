@@ -1,19 +1,22 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import {
   Search, User, Database, RefreshCw, Trash2,
   Package, BarChart3, ChevronUp, ChevronDown
 } from 'lucide-react';
+import UserDirectoryPager from './UserDirectoryPager.jsx';
 
 /**
  * 用户数据管理面板
  */
 const UserDataPanel = ({
   users,
+  directory,
   selectedUserId,
   userPools,
   userHistory,
   userHistoryMeta,
   userDataLoading,
+  userDataError,
   expandedPools,
   actionLoading,
   onLoadUserData,
@@ -22,10 +25,12 @@ const UserDataPanel = ({
   getPoolStats,
   getPoolRecords,
   onDeleteUserData,
-  onDeletePoolRecords,
-  onDeletePool
+  onDeletePoolRecords
 }) => {
   const [userDataSearch, setUserDataSearch] = useState('');
+  const [scrollTop, setScrollTop] = useState(0);
+  const list = useRef(null);
+  const search = directory?.options.q ?? userDataSearch;
 
   const selectedUser = useMemo(() =>
     users.find(u => u.id === selectedUserId),
@@ -36,15 +41,17 @@ const UserDataPanel = ({
   const isHistorySampleTruncated = Boolean(userHistoryMeta?.isTruncated);
   const loadedHistoryCount = userHistoryMeta?.loadedCount || 0;
   const totalHistoryCount = userHistoryMeta?.totalCount || 0;
-  const historySampleLimit = userHistoryMeta?.sampleLimit || loadedHistoryCount;
 
   const filteredUsersForData = useMemo(() =>
-    users.filter(user =>
+    directory ? directory.loading || directory.error ? [] : users : users.filter(user =>
       user.username?.toLowerCase().includes(userDataSearch.toLowerCase()) ||
       user.email?.toLowerCase().includes(userDataSearch.toLowerCase())
     ),
-    [users, userDataSearch]
+    [directory, users, userDataSearch]
   );
+  const rowHeight = 76;
+  const firstRow = Math.min(Math.max(0, filteredUsersForData.length - 6), Math.max(0, Math.floor(scrollTop / rowHeight) - 4));
+  const visibleUsers = filteredUsersForData.slice(firstRow, firstRow + 14);
 
   return (
     <div className="space-y-4">
@@ -56,18 +63,27 @@ const UserDataPanel = ({
             <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-zinc-500" />
             <input
               type="text"
-              value={userDataSearch}
-              onChange={(e) => setUserDataSearch(e.target.value)}
+              value={search}
+              onChange={(e) => {
+                if (directory) directory.update({ q: e.target.value });
+                else setUserDataSearch(e.target.value);
+                setScrollTop(0);
+                if (list.current) list.current.scrollTop = 0;
+              }}
+              aria-label="搜索用户"
               placeholder="搜索用户..."
               className="w-full pl-9 pr-3 py-2 text-sm border border-zinc-300 dark:border-zinc-700 rounded-none bg-white dark:bg-zinc-800 text-slate-700 dark:text-zinc-300"
             />
           </div>
-          <div className="border border-zinc-200 dark:border-zinc-700 max-h-[400px] overflow-y-auto">
-            {filteredUsersForData.map(user => (
+          <div ref={list} onScroll={event => setScrollTop(event.currentTarget.scrollTop)} className="border border-zinc-200 dark:border-zinc-700 max-h-[400px] overflow-y-auto">
+            <div aria-hidden="true" style={{ height: firstRow * rowHeight }} />
+            {visibleUsers.map(user => (
               <button
                 key={user.id}
                 onClick={() => onLoadUserData(user.id)}
-                className={`w-full text-left px-3 py-2 border-b border-zinc-100 dark:border-zinc-800 last:border-b-0 transition-colors ${
+                aria-pressed={selectedUserId === user.id}
+                style={{ height: rowHeight }}
+                className={`block w-full text-left px-3 py-2 border-b border-zinc-100 dark:border-zinc-800 transition-colors ${
                   selectedUserId === user.id
                     ? 'bg-blue-50 dark:bg-blue-900/20 border-l-4 border-l-blue-500'
                     : 'hover:bg-slate-50 dark:hover:bg-zinc-800 border-l-4 border-l-transparent'
@@ -90,12 +106,14 @@ const UserDataPanel = ({
                 </div>
               </button>
             ))}
-            {filteredUsersForData.length === 0 && (
+            <div aria-hidden="true" style={{ height: Math.max(0, filteredUsersForData.length - firstRow - visibleUsers.length) * rowHeight }} />
+            {filteredUsersForData.length === 0 && !directory?.loading && !directory?.error && (
               <div className="p-4 text-center text-slate-400 dark:text-zinc-500 text-sm">
                 未找到用户
               </div>
             )}
           </div>
+          <UserDirectoryPager directory={directory} />
         </div>
 
         {/* 用户数据详情 */}
@@ -111,6 +129,11 @@ const UserDataPanel = ({
             <div className="h-full flex items-center justify-center p-12">
               <RefreshCw size={24} className="animate-spin text-slate-400" />
             </div>
+          ) : userDataError ? (
+            <div role="alert" className="space-y-2">
+              <p>加载用户数据失败：{userDataError}</p>
+              <button type="button" className="underline" onClick={() => onLoadUserData(selectedUserId)}>重试</button>
+            </div>
           ) : (
             <div className="space-y-4">
               {/* 用户信息卡片 */}
@@ -118,7 +141,7 @@ const UserDataPanel = ({
                 <div className="flex items-center gap-3 mb-3">
                   <User size={24} />
                   <div>
-                    <h4 className="font-bold text-lg">{selectedUser?.username || '未设置用户名'}</h4>
+                    <h4 className="font-bold text-lg">{selectedUser?.username || selectedUserId}</h4>
                     <p className="text-blue-100 text-sm">{selectedUser?.email}</p>
                   </div>
                 </div>
@@ -149,11 +172,11 @@ const UserDataPanel = ({
                 <div className="mt-3 flex flex-wrap gap-2">
                   <button
                     onClick={onDeleteUserData}
-                    disabled={actionLoading === 'purgeUserData'}
+                    disabled={Boolean(actionLoading)}
                     className="flex items-center gap-2 px-3 py-2 bg-red-500 hover:bg-red-600 text-white text-xs font-medium rounded-none transition-colors disabled:opacity-50"
                   >
                     <Trash2 size={14} />
-                    {actionLoading === 'purgeUserData' ? '清理中...' : '清空该用户数据'}
+                    {actionLoading?.userId === selectedUserId && !actionLoading.poolId ? '清理中...' : '清空该用户抽卡记录'}
                   </button>
                 </div>
               </div>
@@ -162,11 +185,11 @@ const UserDataPanel = ({
               <div>
                 <h5 className="font-bold text-slate-700 dark:text-zinc-300 mb-2 flex items-center gap-2">
                   <Package size={16} />
-                  用户创建的卡池 ({userPools.length})
+                  用户有记录的卡池 ({userPools.length})
                 </h5>
                 {userPools.length === 0 ? (
                   <div className="p-6 text-center text-slate-400 dark:text-zinc-500 bg-slate-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-700">
-                    该用户暂未创建任何卡池
+                    该用户暂无卡池记录
                   </div>
                 ) : (
                   <div className="space-y-2">
@@ -180,6 +203,7 @@ const UserDataPanel = ({
                           {/* 卡池头部 */}
                           <button
                             onClick={() => onTogglePoolExpand(pool.pool_id)}
+                            aria-expanded={isExpanded}
                             className="w-full text-left p-3 flex items-center justify-between hover:bg-slate-50 dark:hover:bg-zinc-800 transition-colors"
                           >
                             <div className="flex items-center gap-3">
@@ -230,7 +254,7 @@ const UserDataPanel = ({
                               </div>
                               {isHistorySampleTruncated && (
                                 <div className="mb-3 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700 dark:border-amber-900/60 dark:bg-amber-900/20 dark:text-amber-300">
-                                  该卡池统计仅基于该用户最近 {historySampleLimit} 条已加载记录中的命中样本，不代表该池全量抽卡数。
+                                  该卡池统计取自该用户最近 {loadedHistoryCount} 条记录中的命中样本。
                                 </div>
                               )}
 
@@ -238,19 +262,11 @@ const UserDataPanel = ({
                               <div className="flex flex-wrap gap-2 mb-3">
                                 <button
                                   onClick={() => onDeletePoolRecords(pool.pool_id)}
-                                  disabled={actionLoading === `purge_records_${pool.pool_id}`}
+                                  disabled={Boolean(actionLoading)}
                                   className="flex items-center gap-2 px-3 py-2 bg-amber-500 hover:bg-amber-600 text-white text-xs font-medium rounded-none transition-colors disabled:opacity-50"
                                 >
                                   <Trash2 size={14} />
-                                  {actionLoading === `purge_records_${pool.pool_id}` ? '清理中...' : '清空该卡池记录'}
-                                </button>
-                                <button
-                                  onClick={() => onDeletePool(pool.pool_id)}
-                                  disabled={actionLoading === `delete_pool_${pool.pool_id}`}
-                                  className="flex items-center gap-2 px-3 py-2 bg-red-500 hover:bg-red-600 text-white text-xs font-medium rounded-none transition-colors disabled:opacity-50"
-                                >
-                                  <Trash2 size={14} />
-                                  {actionLoading === `delete_pool_${pool.pool_id}` ? '删除中...' : '删除卡池+记录'}
+                                  {actionLoading?.userId === selectedUserId && actionLoading.poolId === pool.pool_id ? '清理中...' : '清空该用户在此池的记录'}
                                 </button>
                               </div>
 
@@ -307,23 +323,23 @@ const UserDataPanel = ({
                 <div className="p-4 bg-slate-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-700">
                   <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-center">
                     <div>
-                      <div className="text-2xl font-bold text-slate-700 dark:text-zinc-300">{loadedHistoryCount}</div>
-                      <div className="text-xs text-slate-500">{isHistorySampleTruncated ? '已加载样本' : '总抽数'}</div>
+                      <div className="text-2xl font-bold text-slate-700 dark:text-zinc-300">{stats?.drawCount || 0}</div>
+                      <div className="text-xs text-slate-500">{isHistorySampleTruncated ? '样本抽数' : '实际抽数'}</div>
                     </div>
                     <div>
-                      <div className="text-2xl font-bold text-yellow-600">{userHistory.filter(h => h.rarity === 6).length}</div>
+                      <div className="text-2xl font-bold text-yellow-600">{stats?.sixStarCount || 0}</div>
                       <div className="text-xs text-slate-500">{isHistorySampleTruncated ? '样本6星' : '6星'}</div>
                     </div>
                     <div>
-                      <div className="text-2xl font-bold text-purple-600">{userHistory.filter(h => h.rarity === 5).length}</div>
+                      <div className="text-2xl font-bold text-purple-600">{stats?.fiveStarCount || 0}</div>
                       <div className="text-xs text-slate-500">{isHistorySampleTruncated ? '样本5星' : '5星'}</div>
                     </div>
                     <div>
-                      <div className="text-2xl font-bold text-blue-600">{userHistory.filter(h => h.rarity === 4).length}</div>
+                      <div className="text-2xl font-bold text-blue-600">{stats?.fourStarCount || 0}</div>
                       <div className="text-xs text-slate-500">{isHistorySampleTruncated ? '样本4星' : '4星'}</div>
                     </div>
                     <div>
-                      <div className="text-2xl font-bold text-slate-500">{userHistory.filter(h => h.rarity === 3).length}</div>
+                      <div className="text-2xl font-bold text-slate-500">{stats?.threeStarCount || 0}</div>
                       <div className="text-xs text-slate-500">{isHistorySampleTruncated ? '样本3星' : '3星'}</div>
                     </div>
                   </div>
@@ -335,9 +351,9 @@ const UserDataPanel = ({
                           {' · '}
                         </>
                       )}
-                      6星出率: {((userHistory.filter(h => h.rarity === 6).length / userHistory.length) * 100).toFixed(2)}%
+                      赠送 {stats?.giftCount || 0} 条 · 6星出率 {stats?.drawCount ? `${(stats.sixStarCount / stats.drawCount * 100).toFixed(2)}%` : '—'}
                       {' · '}
-                      5星出率: {((userHistory.filter(h => h.rarity === 5).length / userHistory.length) * 100).toFixed(2)}%
+                      5星出率 {stats?.drawCount ? `${(stats.fiveStarCount / stats.drawCount * 100).toFixed(2)}%` : '—'}
                     </div>
                   )}
                 </div>

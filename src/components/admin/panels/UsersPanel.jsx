@@ -3,6 +3,7 @@ import {
   Search, UserPlus, Edit2, Trash2, Save, X,
   Users, ChevronUp, ChevronDown, ChevronsUpDown, KeyRound
 } from 'lucide-react';
+import UserDirectoryPager from './UserDirectoryPager.jsx';
 
 // 格式化最后在线时间
 const formatLastSeen = (timestamp) => {
@@ -44,17 +45,23 @@ const USER_LIST_MAX_HEIGHT = 720;
  */
 const UsersPanel = ({
   users,
+  directory,
+  onRepairProfile,
   actionLoading,
   onSaveUser,
   onDeleteUser,
   onResetUserPassword
 }) => {
-  const [searchQuery, setSearchQuery] = useState('');
-  const [roleFilter, setRoleFilter] = useState('all');
+  const [localSearch, setSearchQuery] = useState('');
+  const [localRole, setRoleFilter] = useState('all');
+  const searchQuery = directory?.options.q ?? localSearch;
+  const roleFilter = directory?.options.role ?? localRole;
   const [editingUser, setEditingUser] = useState(null);
   const [showUserForm, setShowUserForm] = useState(false);
-  const [userSortField, setUserSortField] = useState('created_at');
-  const [userSortDirection, setUserSortDirection] = useState('desc');
+  const [localSort, setUserSortField] = useState('created_at');
+  const [localDirection, setUserSortDirection] = useState('desc');
+  const userSortField = directory?.options.sort ?? localSort;
+  const userSortDirection = directory?.options.direction ?? localDirection;
   const [resetPasswordTarget, setResetPasswordTarget] = useState(null);
   const [resetPasswordValue, setResetPasswordValue] = useState('');
   const [userListHeight, setUserListHeight] = useState(480);
@@ -109,6 +116,7 @@ const UsersPanel = ({
   };
 
   const filteredUsers = useMemo(() => {
+    if (directory) return directory.loading || directory.error ? [] : users;
     const normalizedQuery = searchQuery.trim().toLowerCase();
     const result = users.filter(user => {
       const matchesSearch = !normalizedQuery ||
@@ -159,10 +167,14 @@ const UsersPanel = ({
     });
 
     return result;
-  }, [users, searchQuery, roleFilter, userSortField, userSortDirection]);
+  }, [directory, users, searchQuery, roleFilter, userSortField, userSortDirection]);
 
   const handleUserSort = (field) => {
     resetUserListScroll();
+    if (directory) {
+      directory.update({ sort: field, direction: userSortField === field && userSortDirection === 'desc' ? 'asc' : 'desc' });
+      return;
+    }
     if (userSortField === field) {
       setUserSortDirection(prev => prev === 'asc' ? 'desc' : 'asc');
     } else {
@@ -212,7 +224,8 @@ const UsersPanel = ({
             value={searchQuery}
             onChange={(e) => {
               resetUserListScroll();
-              setSearchQuery(e.target.value);
+              if (directory) directory.update({ q: e.target.value });
+              else setSearchQuery(e.target.value);
             }}
             placeholder="搜索用户名、邮箱或用户 ID..."
             className="w-full pl-9 pr-3 py-2 text-sm border border-zinc-300 dark:border-zinc-700 rounded-none bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300 focus:ring-2 focus:ring-blue-500 outline-none"
@@ -222,7 +235,8 @@ const UsersPanel = ({
           value={roleFilter}
           onChange={(e) => {
             resetUserListScroll();
-            setRoleFilter(e.target.value);
+            if (directory) directory.update({ role: e.target.value });
+            else setRoleFilter(e.target.value);
           }}
           className="px-3 py-2 text-sm border border-zinc-300 dark:border-zinc-700 rounded-none bg-white dark:bg-zinc-900 text-slate-700 dark:text-zinc-300"
         >
@@ -369,11 +383,12 @@ const UsersPanel = ({
       )}
 
       {/* 用户列表 */}
-      <div className="text-xs text-slate-500 dark:text-zinc-500 mb-2">
+      <UserDirectoryPager directory={directory} />
+      {!directory && <div className="text-xs text-slate-500 dark:text-zinc-500 mb-2">
         显示 {filteredUsers.length} / {users.length} 个用户
-      </div>
+      </div>}
 
-      {filteredUsers.length === 0 ? (
+      {directory?.loading || directory?.error ? null : filteredUsers.length === 0 ? (
         <div className="p-12 text-center text-slate-400 dark:text-zinc-500">
           <Users size={48} className="mx-auto mb-4 opacity-50" />
           <p>未找到匹配的用户</p>
@@ -473,7 +488,9 @@ const UsersPanel = ({
                         <div className="flex items-center justify-end gap-1">
                           {u.role !== 'super_admin' && (
                             <>
-                              <button onClick={() => startEditUser(u)} className="p-1.5 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded" title="编辑">
+                              <button onClick={() => u.profile_exists === false ? onRepairProfile?.(u.id) : startEditUser(u)}
+                                className="p-1.5 text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded"
+                                title={u.profile_exists === false ? '补建用户资料' : '编辑'}>
                                 <Edit2 size={16} />
                               </button>
                               <button

@@ -248,11 +248,11 @@ export const savePool = async (poolData, editingPool, characters, editingPoolCha
   }
 };
 
-export const deletePool = async (poolId) => {
+export const deletePool = async (poolId, expectedUpdatedAt) => {
   try {
     await requestAdminPools({
       method: 'DELETE',
-      body: { poolId },
+      body: { poolId, expectedUpdatedAt },
       label: 'admin-pool-delete',
     });
     return { success: true };

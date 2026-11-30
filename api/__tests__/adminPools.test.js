@@ -376,7 +376,7 @@ describe('/api/admin-pools', () => {
       isNew: true,
       addedCount: 1,
     });
-    const rpcCall = adminClient.__state.rpcCalls.find((call) => call.name === 'admin_save_pool_catalog');
+    const rpcCall = adminClient.__state.rpcCalls.find((call) => call.name === 'save_pool_catalog_checked');
     expect(rpcCall).toBeTruthy();
     expect(rpcCall.payload.p_insert_payload).toMatchObject({
       name: '新卡池',
@@ -443,7 +443,7 @@ describe('/api/admin-pools', () => {
     await adminPoolsHandler(req, res);
 
     expect(res.statusCode).toBe(200);
-    const rpcCall = adminClient.__state.rpcCalls.find((call) => call.name === 'admin_save_pool_catalog');
+    const rpcCall = adminClient.__state.rpcCalls.find((call) => call.name === 'save_pool_catalog_checked');
     expect(rpcCall.payload.p_insert_payload).toMatchObject({
       type: 'extra',
       extra_subtype: 'reconstruction_claim',
@@ -554,7 +554,7 @@ describe('/api/admin-pools', () => {
     expect(res.statusCode).toBe(200);
     expect(adminClient.__state.rpcCalls).toEqual(expect.arrayContaining([
       expect.objectContaining({
-        name: 'admin_save_pool_catalog',
+        name: 'save_pool_catalog_checked',
         payload: expect.objectContaining({
           p_insert_payload: expect.objectContaining({
             extra_subtype: 'special',
@@ -565,7 +565,7 @@ describe('/api/admin-pools', () => {
     ]));
   });
 
-  it('deletes pool roster rows before deleting the pool row', async () => {
+  it('deletes the catalog and roster in a revision-checked transaction', async () => {
     const adminClient = createAdminClient();
     mocks.getSupabaseAdminClient.mockReturnValue(adminClient);
     configureSuperAdminAuth(adminClient);
@@ -573,6 +573,7 @@ describe('/api/admin-pools', () => {
       method: 'DELETE',
       body: {
         poolId: 'pool-1',
+        expectedUpdatedAt: '2026-11-15T01:02:03.000Z',
       },
     });
     const res = createJsonResponseRecorder();
@@ -580,16 +581,10 @@ describe('/api/admin-pools', () => {
     await adminPoolsHandler(req, res);
 
     expect(res.statusCode).toBe(200);
-    expect(adminClient.__state.calls.filter((call) => call.operation === 'delete')).toEqual([
-      expect.objectContaining({
-        table: 'pool_characters',
-        filters: [{ op: 'eq', column: 'pool_id', value: 'pool-1' }],
-      }),
-      expect.objectContaining({
-        table: 'pools',
-        filters: [{ op: 'eq', column: 'pool_id', value: 'pool-1' }],
-      }),
-    ]);
+    expect(adminClient.rpc).toHaveBeenCalledWith('delete_pool_catalog_checked', {
+      p_pool_id: 'pool-1', p_expected_updated_at: '2026-11-15T01:02:03.000Z',
+    });
+    expect(adminClient.__state.calls.some(call => call.operation === 'delete')).toBe(false);
   });
 
   it('previews without writes then applies scoped changes from authoritative server pools', async () => {

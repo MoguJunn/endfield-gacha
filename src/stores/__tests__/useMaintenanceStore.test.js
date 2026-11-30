@@ -7,12 +7,12 @@ vi.mock('../../utils/storageUtils.js', () => ({
 beforeEach(() => { vi.resetModules(); storage.value = null; vi.spyOn(Date, 'now').mockReturnValue(100000); });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 describe('maintenance browser state', () => {
-  it('shows a deployment notice on first visit and keeps it if the network is unavailable', async () => {
+  it('keeps the maintenance banner off on a first visit when the network is unavailable', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
     const { default: store } = await import('../useMaintenanceStore.js');
-    expect(store.getState().notice.enabled).toBe(true);
+    expect(store.getState().notice.enabled).toBe(false);
     await store.getState().refresh();
-    expect(store.getState().notice.enabled).toBe(true);
+    expect(store.getState().notice.enabled).toBe(false);
     await store.getState().refresh();
     expect(fetch).toHaveBeenCalledTimes(1);
   });

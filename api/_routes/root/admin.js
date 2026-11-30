@@ -5,9 +5,10 @@ import {
   rejectDisallowedBrowserOrigin,
 } from '../../_lib/http.js';
 import {
+  ensureProfileForAuthUser,
   findAuthUserByEmail,
   getSupabaseAdminClient,
-  listMergedAdminUsers,
+  readAdminUserDirectory,
 } from '../../_lib/authAdmin.js';
 import { requireSuperAdminUser } from '../../_lib/siteAuth.js';
 import { revokeAllSiteSessionsForUser } from '../../_lib/siteSession.js';
@@ -17,6 +18,10 @@ import {
   encryptRevealSecret,
 } from '../../_lib/devApiSecrets.js';
 import { parseRequestedJobIds } from '../../_lib/opsAutomation.js';
+import {
+  OPS_AUTOMATION_SCHEDULE_CONFIG_KEY,
+  normalizeOpsAutomationScheduleConfig,
+} from '../../_lib/opsAutomationScheduleConfig.js';
 import {
   bumpPublicCacheEpoch,
   refreshPublicAnalyticsCache,
@@ -442,14 +447,8 @@ async function handleUsers(req, res, adminClient) {
 
   if (req.method === 'GET') {
     try {
-    const users = await listMergedAdminUsers(adminClient, {
-      repairProfiles: true,
-    });
-
-      return res.status(200).json({
-        success: true,
-        users,
-      });
+      const directory = await readAdminUserDirectory(adminClient, getRequestUrl(req).searchParams);
+      return res.status(200).json({ success: true, ...directory });
     } catch (error) {
       return res.status(500).json({
         success: false,
@@ -460,7 +459,15 @@ async function handleUsers(req, res, adminClient) {
 
   if (req.method === 'POST') {
     try {
-      const payload = normalizeAdminCreateUserPayload(parseRequestBody(req));
+      const body = parseRequestBody(req);
+      if (body.action === 'repairProfile') {
+        const authUser = await loadAdminAuthUser(adminClient, normalizeAdminUserId(body.userId));
+        if (!authUser?.id) return res.status(404).json({ success: false, error: '账号不存在' });
+        const profile = await ensureProfileForAuthUser(adminClient, authUser);
+        if (!profile) return res.status(409).json({ success: false, error: '资料创建冲突，请刷新后重试' });
+        return res.status(200).json({ success: true, profile });
+      }
+      const payload = normalizeAdminCreateUserPayload(body);
       const createUser = adminClient?.auth?.admin?.createUser;
       if (typeof createUser !== 'function') {
         return res.status(503).json({
@@ -557,10 +564,7 @@ async function handleUsers(req, res, adminClient) {
 
 async function loadAdminUserPools(adminClient, userId) {
   const { data, error } = await adminClient
-    .from('pools')
-    .select('*')
-    .eq('user_id', userId)
-    .order('created_at', { ascending: false });
+    .rpc('read_admin_user_history_pools', { p_user_id: userId });
 
   if (error) {
     throw error;
@@ -668,9 +672,9 @@ async function handleUserData(req, res, adminClient) {
   try {
     const historyDelete = adminClient
       .from('history')
-      .delete()
+      .delete({ count: 'exact' })
       .eq('user_id', userId);
-    const { error: historyError } = poolId
+    const { error: historyError, count } = action !== 'purgeUserData'
       ? await historyDelete.eq('pool_id', poolId)
       : await historyDelete;
 
@@ -678,30 +682,14 @@ async function handleUserData(req, res, adminClient) {
       throw historyError;
     }
 
-    let poolsDeleted = false;
-    if (action !== 'purgePoolRecords') {
-      const poolsDelete = adminClient
-        .from('pools')
-        .delete()
-        .eq('user_id', userId);
-      const { error: poolsError } = poolId
-        ? await poolsDelete.eq('pool_id', poolId)
-        : await poolsDelete;
-
-      if (poolsError) {
-        throw poolsError;
-      }
-      poolsDeleted = true;
-    }
-
     return res.status(200).json({
       success: true,
       action,
       userId,
-      poolId: poolId || null,
+      poolId: action === 'purgeUserData' ? null : poolId,
       deleted: {
-        history: true,
-        pools: poolsDeleted,
+        history: count,
+        pools: 0,
       },
     });
   } catch (error) {
@@ -1737,7 +1725,42 @@ async function handleSiteConfig(req, res, adminClient) {
     }
   }
 
-  const normalized = normalizeSiteConfigPatch(parseRequestBody(req));
+  const body = parseRequestBody(req);
+  if (body.key === OPS_AUTOMATION_SCHEDULE_CONFIG_KEY) {
+    const input = body.schedulePatch;
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      return res.status(400).json({ success: false, error: '请在运营自动化面板保存排期。' });
+    }
+    const allowed = normalizeOpsAutomationScheduleConfig();
+    const inputJobs = Object.entries(input.jobs || {});
+    if (inputJobs.some(([id, job]) => !Object.hasOwn(allowed.jobs, id)
+      || typeof job?.enabled !== 'boolean' || !Array.isArray(job.weekdays)
+      || (job.enabled && job.weekdays.length === 0)
+      || job.weekdays.some(day => !Number.isInteger(day) || day < 0 || day > 6))
+      || (Object.hasOwn(input, 'graceMinutes') && (!Number.isInteger(input.graceMinutes)
+        || input.graceMinutes < 0 || input.graceMinutes > 1440))
+      || (Object.hasOwn(input, 'note') && (typeof input.note !== 'string' || input.note.length > 200))) {
+      return res.status(400).json({ success: false, error: '执行日、宽限时间或备注无效。' });
+    }
+    const patch = {
+      jobs: Object.fromEntries(inputJobs.map(([id, job]) => [id, {
+        enabled: job.enabled,
+        weekdays: [...new Set(job.weekdays)].sort((left, right) => left - right),
+      }])),
+      ...(Object.hasOwn(input, 'graceMinutes') ? { graceMinutes: input.graceMinutes } : {}),
+      ...(Object.hasOwn(input, 'note') ? { note: input.note } : {}),
+    };
+    const { data, error } = await adminClient.rpc('merge_ops_automation_schedule', {
+      p_operator_id: authResult.callerUser.id,
+      p_patch: patch,
+    });
+    if (error || !data?.key) {
+      return res.status(500).json({ success: false, error: '执行时机设置保存失败。' });
+    }
+    return res.status(200).json({ success: true, item: serializeSiteConfigRow(data) });
+  }
+
+  const normalized = normalizeSiteConfigPatch(body);
   if (!normalized.ok) {
     return res.status(400).json({
       success: false,

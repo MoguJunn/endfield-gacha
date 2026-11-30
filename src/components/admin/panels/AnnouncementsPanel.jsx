@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { Plus, Edit2, Trash2, Save, X, FileText, Eye, EyeOff } from 'lucide-react';
 import {
   ANNOUNCEMENT_SEVERITY_OPTIONS,
@@ -10,6 +10,18 @@ import {
 } from '../../../utils/announcementMeta';
 
 const SimpleMarkdown = lazy(() => import('../../SimpleMarkdown.jsx'));
+
+const EMPTY_FORM = {
+  title: '',
+  title_en: '',
+  content: '',
+  content_en: '',
+  version: '1.0.0',
+  announcement_type: 'update',
+  severity: 'info',
+  is_active: true,
+  priority: 0,
+};
 
 function MarkdownEditorField({ value, onChange, placeholder }) {
   const [showPreview, setShowPreview] = useState(false);
@@ -61,38 +73,42 @@ function MarkdownEditorField({ value, onChange, placeholder }) {
  * 公告管理面板
  */
 const AnnouncementsPanel = ({
+  ownerId,
   announcements,
   actionLoading,
   onSaveAnnouncement,
   onToggleActive,
   onDeleteAnnouncement
 }) => {
-  const [editingAnnouncement, setEditingAnnouncement] = useState(null);
-  const [showAnnouncementForm, setShowAnnouncementForm] = useState(false);
-  const [announcementForm, setAnnouncementForm] = useState({
-    title: '',
-    title_en: '',
-    content: '',
-    content_en: '',
-    version: '1.0.0',
-    announcement_type: 'update',
-    severity: 'info',
-    is_active: true,
-    priority: 0
+  const draftKey = ownerId ? `endfield-admin-announcement:${ownerId}` : null;
+  const [stored] = useState(() => {
+    try {
+      return draftKey ? JSON.parse(sessionStorage.getItem(draftKey)) : null;
+    } catch {
+      return null;
+    }
   });
+  const [editingAnnouncement, setEditingAnnouncement] = useState(() => stored?.id ? { id: stored.id } : null);
+  const [showAnnouncementForm, setShowAnnouncementForm] = useState(Boolean(stored?.form));
+  const [announcementForm, setAnnouncementForm] = useState(() => ({ ...EMPTY_FORM, ...stored?.form }));
+  const [draftStorageError, setDraftStorageError] = useState(false);
+
+  useEffect(() => {
+    if (!draftKey) return;
+    try {
+      if (showAnnouncementForm) {
+        sessionStorage.setItem(draftKey, JSON.stringify({ id: editingAnnouncement?.id, form: announcementForm }));
+      } else {
+        sessionStorage.removeItem(draftKey);
+      }
+      queueMicrotask(() => setDraftStorageError(false));
+    } catch {
+      queueMicrotask(() => setDraftStorageError(true));
+    }
+  }, [announcementForm, draftKey, editingAnnouncement, showAnnouncementForm]);
 
   const resetAnnouncementForm = () => {
-    setAnnouncementForm({
-      title: '',
-      title_en: '',
-      content: '',
-      content_en: '',
-      version: '1.0.0',
-      announcement_type: 'update',
-      severity: 'info',
-      is_active: true,
-      priority: 0
-    });
+    setAnnouncementForm(EMPTY_FORM);
     setEditingAnnouncement(null);
     setShowAnnouncementForm(false);
   };
@@ -119,6 +135,9 @@ const AnnouncementsPanel = ({
 
   return (
     <div className="space-y-4">
+      {draftStorageError && showAnnouncementForm && (
+        <p role="status" className="text-sm text-amber-700 dark:text-amber-300">当前浏览器无法保存公告草稿。</p>
+      )}
       {/* 工具栏 */}
       <div className="flex items-center justify-between">
         <span className="text-sm text-slate-500 dark:text-zinc-500">

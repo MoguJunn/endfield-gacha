@@ -410,6 +410,10 @@ function createSiteIdentityMutationAdminClient({
           }
           return { data: state, error: null };
         }
+        if (name === 'find_auth_account_by_email') {
+          const match = Object.values(authUserById).find(user => user.email?.toLowerCase() === payload.p_email);
+          return { data: match?.id || null, error: null };
+        }
         if (name !== 'claim_oauth_identity_v2') {
           throw new Error(`Unexpected RPC: ${name}`);
         }

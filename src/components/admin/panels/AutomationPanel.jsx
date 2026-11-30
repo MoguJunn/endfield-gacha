@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useOpsAutomation } from '../../../hooks/admin';
 import useSiteConfigStore from '../../../stores/useSiteConfigStore';
+import { loadAdminSiteConfigItems, saveAdminSiteConfigItem } from '../../../services/admin/siteConfigService.js';
 import {
   formatOpsAutomationDuration,
   formatOpsAutomationRunSummary,
@@ -194,17 +195,31 @@ function KeyValueList({ data }) {
 }
 
 function ScheduleSettingsSection({ showToast, delay = 0 }) {
-  const scheduleRaw = useSiteConfigStore(s => s.config[SCHEDULE_CONFIG_KEY]);
-  const updateConfig = useSiteConfigStore(s => s.updateConfig);
-  const [draft, setDraft] = useState(() => normalizeScheduleConfig(scheduleRaw));
-  const [dirty, setDirty] = useState(false);
+  const [confirmed, setConfirmed] = useState(null);
+  const [draft, setDraft] = useState(() => normalizeScheduleConfig(null));
   const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    if (!dirty) {
-      setDraft(normalizeScheduleConfig(scheduleRaw));
-    }
-  }, [scheduleRaw, dirty]);
+    let active = true;
+    loadAdminSiteConfigItems().then(items => {
+      if (!active) return;
+      const loaded = normalizeScheduleConfig(items.find(item => item.key === SCHEDULE_CONFIG_KEY)?.value);
+      setConfirmed(loaded);
+      setDraft(loaded);
+    }).catch(error => {
+      if (active) setLoadError(error.message || '执行时机读取失败');
+    });
+    return () => { active = false; };
+  }, [attempt]);
+
+  const changedJobs = useMemo(() => confirmed ? SCHEDULE_JOB_IDS.filter(id => {
+    const current = draft.jobs[id];
+    const saved = confirmed.jobs[id];
+    return current.enabled !== saved.enabled || current.weekdays.join() !== saved.weekdays.join();
+  }) : [], [confirmed, draft.jobs]);
+  const dirty = confirmed && (changedJobs.length > 0 || draft.graceMinutes !== confirmed.graceMinutes || draft.note !== confirmed.note);
 
   const updateJob = useCallback((jobId, patch) => {
     setDraft((prev) => ({
@@ -214,7 +229,6 @@ function ScheduleSettingsSection({ showToast, delay = 0 }) {
         [jobId]: { ...prev.jobs[jobId], ...patch },
       },
     }));
-    setDirty(true);
   }, []);
 
   const toggleWeekday = useCallback((jobId, weekday) => {
@@ -231,14 +245,12 @@ function ScheduleSettingsSection({ showToast, delay = 0 }) {
         },
       };
     });
-    setDirty(true);
   }, []);
 
   const handleSave = useCallback(async () => {
     setSaving(true);
     try {
-      const normalized = normalizeScheduleConfig(draft);
-      const emptyWeekdayJob = SCHEDULE_JOB_IDS.find((jobId) => (
+      const emptyWeekdayJob = changedJobs.find((jobId) => (
         draft.jobs[jobId]?.enabled !== false
         && Array.isArray(draft.jobs[jobId]?.weekdays)
         && draft.jobs[jobId].weekdays.length === 0
@@ -247,18 +259,22 @@ function ScheduleSettingsSection({ showToast, delay = 0 }) {
         showToast?.('启用中的任务至少需要选择一个执行日；如需停用请直接关闭该任务。', 'error');
         return;
       }
-      const ok = await updateConfig(SCHEDULE_CONFIG_KEY, JSON.stringify(normalized));
-      if (ok) {
-        setDraft(normalized);
-        setDirty(false);
-        showToast?.('执行时机设置已保存，下次定时触发开始生效', 'success');
-      } else {
-        showToast?.('执行时机设置保存失败', 'error');
-      }
+      const schedulePatch = {
+        jobs: Object.fromEntries(changedJobs.map(id => [id, draft.jobs[id]])),
+        ...(draft.graceMinutes !== confirmed.graceMinutes ? { graceMinutes: draft.graceMinutes } : {}),
+        ...(draft.note !== confirmed.note ? { note: draft.note } : {}),
+      };
+      const item = await saveAdminSiteConfigItem({ key: SCHEDULE_CONFIG_KEY, schedulePatch });
+      const saved = normalizeScheduleConfig(item.value);
+      setDraft(saved);
+      setConfirmed(saved);
+      showToast?.('执行时机设置已保存，下次定时触发开始生效', 'success');
+    } catch (error) {
+      showToast?.(error.message || '执行时机设置保存失败', 'error');
     } finally {
       setSaving(false);
     }
-  }, [draft, showToast, updateConfig]);
+  }, [changedJobs, confirmed, draft, showToast]);
 
   return (
     <PanelSection
@@ -272,10 +288,17 @@ function ScheduleSettingsSection({ showToast, delay = 0 }) {
           disabled={saving || !dirty}
         >
           <Save size={13} />
-          {saving ? '保存中...' : dirty ? '保存设置' : '已保存'}
+          {saving ? '保存中...' : '保存设置'}
         </PanelToolbarButton>
       )}
     >
+      {!confirmed && (loadError ? (
+        <div role="alert" className="flex items-center gap-2">
+          <span>{loadError}</span>
+          <PanelToolbarButton onClick={() => { setLoadError(''); setAttempt(value => value + 1); }}>重试</PanelToolbarButton>
+        </div>
+      ) : <p role="status">正在读取执行时机设置…</p>)}
+      {confirmed && <fieldset disabled={saving}>
       <div className="text-[11px] leading-4 text-slate-500 dark:text-zinc-500">
         Vercel Cron 每天北京时间 10:00 触发一次自动化。此处控制定时触发时每个任务是否执行、在周几执行；
         手动触发和重跑不受此设置限制。改动保存到站点配置后即对下一次定时触发生效。
@@ -310,6 +333,7 @@ function ScheduleSettingsSection({ showToast, delay = 0 }) {
                     <button
                       key={weekday}
                       type="button"
+                      disabled={!enabled}
                       onClick={() => toggleWeekday(jobId, weekday)}
                       className={`h-6 w-6 border text-[11px] font-medium transition-colors ${
                         active
@@ -345,7 +369,6 @@ function ScheduleSettingsSection({ showToast, delay = 0 }) {
             onChange={(event) => {
               const value = Number(event.target.value);
               setDraft((prev) => ({ ...prev, graceMinutes: Number.isFinite(value) ? value : prev.graceMinutes }));
-              setDirty(true);
             }}
             className={`w-20 ${FIELD_CLASS}`}
             aria-label="错过判定宽限分钟"
@@ -361,7 +384,6 @@ function ScheduleSettingsSection({ showToast, delay = 0 }) {
             onChange={(event) => {
               const value = event.target.value;
               setDraft((prev) => ({ ...prev, note: value }));
-              setDirty(true);
             }}
             placeholder="可选：记录调整原因"
             className={`min-w-0 flex-1 ${FIELD_CLASS}`}
@@ -369,6 +391,7 @@ function ScheduleSettingsSection({ showToast, delay = 0 }) {
           />
         </label>
       </div>
+      </fieldset>}
     </PanelSection>
   );
 }

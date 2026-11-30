@@ -37,7 +37,7 @@ export async function loadAdminSiteConfigItems() {
   return Array.isArray(result.items) ? result.items : [];
 }
 
-export async function saveAdminSiteConfigItem({ key, value, label, category } = {}) {
+export async function saveAdminSiteConfigItem({ key, value, label, category, schedulePatch } = {}) {
   const headers = await buildAdminHeaders({
     'Content-Type': 'application/json',
   });
@@ -50,6 +50,7 @@ export async function saveAdminSiteConfigItem({ key, value, label, category } = 
       value,
       label,
       category,
+      schedulePatch,
     }),
   }, {
     label: 'admin-site-config-save',

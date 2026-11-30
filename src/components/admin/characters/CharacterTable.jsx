@@ -71,6 +71,9 @@ const CharacterRow = ({
   >
     <div className="px-4 py-3">
       <button
+        type="button"
+        aria-label={`选择${char.name}（${char.id}）`}
+        aria-pressed={selectedIds.has(char.id)}
         onClick={() => onToggleSelect(char.id)}
         className="text-slate-400 hover:text-slate-600 dark:text-zinc-500 dark:hover:text-zinc-300"
       >
@@ -200,6 +203,9 @@ const CharacterTable = ({
     >
       <HeaderCell className="w-10">
         <button
+          type="button"
+          aria-label={isAllSelected ? '取消全部选择' : '选择当前筛选的全部项目'}
+          aria-pressed={isAllSelected}
           onClick={isAllSelected ? onDeselectAll : onSelectAll}
           className="text-slate-400 hover:text-slate-600 dark:text-zinc-500 dark:hover:text-zinc-300"
         >

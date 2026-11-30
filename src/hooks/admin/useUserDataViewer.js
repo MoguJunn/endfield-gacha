@@ -1,4 +1,5 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef, useMemo } from 'react';
+import { isGiftHistoryPull } from '../../utils/historyInfoBook.js';
 import {
   deleteAdminUserData,
   loadAdminUserData,
@@ -23,20 +24,30 @@ export function useUserDataViewer(showToast) {
   const [userHistory, setUserHistory] = useState([]);
   const [userHistoryMeta, setUserHistoryMeta] = useState(EMPTY_HISTORY_META);
   const [userDataLoading, setUserDataLoading] = useState(false);
+  const [userDataError, setUserDataError] = useState(null);
   const [expandedPools, setExpandedPools] = useState(new Set());
   const [actionLoading, setActionLoading] = useState(null);
+  const selection = useRef({ userId: null, request: 0 });
+  const mutation = useRef(null);
 
   // 加载用户数据
   const loadUserData = useCallback(async (userId) => {
     if (!userId) return;
 
+    const ticket = { userId, request: selection.current.request + 1 };
+    selection.current = ticket;
     setUserDataLoading(true);
+    setUserDataError(null);
     setSelectedUserId(userId);
     setExpandedPools(new Set());
+    setUserPools([]);
+    setUserHistory([]);
     setUserHistoryMeta(EMPTY_HISTORY_META);
 
     try {
       const result = await loadAdminUserData(userId);
+      if (selection.current !== ticket) return;
+      if (result.userId !== userId) throw new Error('用户详情回执与所选账号不一致');
       const nextPools = result.pools || [];
       const nextHistory = result.history || [];
       const nextMeta = result.historyMeta || {};
@@ -51,14 +62,23 @@ export function useUserDataViewer(showToast) {
         isTruncated: Boolean(nextMeta.isTruncated ?? (totalCount > nextHistory.length))
       });
     } catch (error) {
-      setUserPools([]);
-      setUserHistory([]);
-      setUserHistoryMeta(EMPTY_HISTORY_META);
-      showToast('加载用户数据失败: ' + error.message, 'error');
+      if (selection.current === ticket) setUserDataError(error.message);
     } finally {
-      setUserDataLoading(false);
+      if (selection.current === ticket) setUserDataLoading(false);
     }
-  }, [showToast]);
+  }, []);
+
+  const recordsByPool = useMemo(() => {
+    const groups = new Map();
+    for (const record of userHistory) {
+      const group = groups.get(record.pool_id);
+      if (group) group.push(record);
+      else groups.set(record.pool_id, [record]);
+    }
+    return groups;
+  }, [userHistory]);
+
+  const drawnHistory = useMemo(() => userHistory.filter(record => !isGiftHistoryPull(record)), [userHistory]);
 
   // 展开/收起卡池
   const togglePoolExpand = useCallback((poolId) => {
@@ -76,116 +96,66 @@ export function useUserDataViewer(showToast) {
   // 获取用户统计
   const getUserStats = useCallback(() => {
     const userPoolCount = userPools.length;
-    const sixStarCount = userHistory.filter(h => h.rarity === 6).length;
-    const fiveStarCount = userHistory.filter(h => h.rarity === 5).length;
+    const sixStarCount = drawnHistory.filter(h => h.rarity === 6).length;
+    const fiveStarCount = drawnHistory.filter(h => h.rarity === 5).length;
     return {
       userPoolCount,
       totalRecordCount: userHistoryMeta.totalCount,
       loadedRecordCount: userHistoryMeta.loadedCount,
       sampleLimit: userHistoryMeta.sampleLimit,
       isSampleTruncated: userHistoryMeta.isTruncated,
+      drawCount: drawnHistory.length,
+      giftCount: userHistory.length - drawnHistory.length,
       sixStarCount,
-      fiveStarCount
+      fiveStarCount,
+      fourStarCount: drawnHistory.filter(h => h.rarity === 4).length,
+      threeStarCount: drawnHistory.filter(h => h.rarity === 3).length,
     };
-  }, [userPools, userHistory, userHistoryMeta]);
+  }, [userPools, userHistory, drawnHistory, userHistoryMeta]);
 
   // 获取卡池统计
   const getPoolStats = useCallback((poolId) => {
-    const records = userHistory.filter(h => h.pool_id === poolId);
+    const records = (recordsByPool.get(poolId) || []).filter(record => !isGiftHistoryPull(record));
     const total = records.length;
     const sixStar = records.filter(r => r.rarity === 6).length;
     const fiveStar = records.filter(r => r.rarity === 5).length;
     const fourStar = records.filter(r => r.rarity === 4).length;
     const threeStar = records.filter(r => r.rarity === 3).length;
     return { total, sixStar, fiveStar, fourStar, threeStar };
-  }, [userHistory]);
+  }, [recordsByPool]);
 
   // 获取卡池记录
   const getPoolRecords = useCallback((poolId) => {
-    return userHistory.filter(h => h.pool_id === poolId);
-  }, [userHistory]);
+    return recordsByPool.get(poolId) || [];
+  }, [recordsByPool]);
 
-  // 清空用户所有数据
-  const handleDeleteUserData = useCallback(async () => {
-    if (!selectedUserId) return;
-    if (!window.confirm('确定要清空该用户的所有卡池和抽卡记录吗？此操作不可恢复。')) return;
+  const purgeRecords = useCallback(async (poolId) => {
+    const { userId } = selection.current;
+    if (!userId || mutation.current || userDataLoading || userDataError) return;
+    const scope = poolId ? '该用户在此卡池的' : '该用户的全部';
+    if (!window.confirm(`确定清空${scope}抽卡记录吗？此操作不可恢复。`)) return;
 
-    setActionLoading('purgeUserData');
-
-    const backupPools = [...userPools];
-    const backupHistory = [...userHistory];
-
-    setUserPools([]);
-    setUserHistory([]);
-
+    const action = poolId ? 'purgePoolRecords' : 'purgeUserData';
+    mutation.current = { userId, poolId };
+    setActionLoading(mutation.current);
     try {
-      await deleteAdminUserData({
-        action: 'purgeUserData',
-        userId: selectedUserId,
-      });
-      showToast('已清空该用户的卡池和抽卡记录', 'success');
+      const result = await deleteAdminUserData({ action, userId, poolId });
+      if (result.userId !== userId || result.action !== action || (result.poolId || undefined) !== poolId) {
+        throw new Error('清理回执与提交范围不一致');
+      }
+      if (selection.current.userId === userId) {
+        await loadUserData(userId);
+        if (selection.current.userId === userId) showToast(`已清空${scope}抽卡记录`, 'success');
+      }
     } catch (error) {
-      setUserPools(backupPools);
-      setUserHistory(backupHistory);
-      showToast('清理用户数据失败: ' + error.message, 'error');
+      if (selection.current.userId === userId) showToast('清理记录失败: ' + error.message, 'error');
     } finally {
+      mutation.current = null;
       setActionLoading(null);
     }
-  }, [selectedUserId, userPools, userHistory, showToast]);
+  }, [loadUserData, showToast, userDataError, userDataLoading]);
 
-  // 清空指定卡池的记录
-  const handleDeletePoolRecords = useCallback(async (poolId) => {
-    if (!selectedUserId) return;
-    if (!window.confirm('确定清空该卡池的所有抽卡记录吗？此操作不可恢复。')) return;
-
-    setActionLoading(`purge_records_${poolId}`);
-
-    const backupHistory = [...userHistory];
-    setUserHistory(prev => prev.filter(h => h.pool_id !== poolId));
-
-    try {
-      await deleteAdminUserData({
-        action: 'purgePoolRecords',
-        userId: selectedUserId,
-        poolId,
-      });
-      showToast('已清空该卡池的抽卡记录', 'success');
-    } catch (error) {
-      setUserHistory(backupHistory);
-      showToast('清理卡池记录失败: ' + error.message, 'error');
-    } finally {
-      setActionLoading(null);
-    }
-  }, [selectedUserId, userHistory, showToast]);
-
-  // 删除卡池及其记录
-  const handleDeletePool = useCallback(async (poolId) => {
-    if (!selectedUserId) return;
-    if (!window.confirm('确定删除该卡池及其所有记录吗？此操作不可恢复。')) return;
-
-    setActionLoading(`delete_pool_${poolId}`);
-
-    const backupPools = [...userPools];
-    const backupHistory = [...userHistory];
-
-    setUserPools(prev => prev.filter(p => p.pool_id !== poolId));
-    setUserHistory(prev => prev.filter(h => h.pool_id !== poolId));
-
-    try {
-      await deleteAdminUserData({
-        action: 'deletePool',
-        userId: selectedUserId,
-        poolId,
-      });
-      showToast('已删除卡池及其记录', 'success');
-    } catch (error) {
-      setUserPools(backupPools);
-      setUserHistory(backupHistory);
-      showToast('删除卡池失败: ' + error.message, 'error');
-    } finally {
-      setActionLoading(null);
-    }
-  }, [selectedUserId, userPools, userHistory, showToast]);
+  const handleDeleteUserData = useCallback(() => purgeRecords(undefined), [purgeRecords]);
 
   return {
     selectedUserId,
@@ -193,6 +163,7 @@ export function useUserDataViewer(showToast) {
     userHistory,
     userHistoryMeta,
     userDataLoading,
+    userDataError,
     expandedPools,
     actionLoading,
     loadUserData,
@@ -201,8 +172,7 @@ export function useUserDataViewer(showToast) {
     getPoolStats,
     getPoolRecords,
     handleDeleteUserData,
-    handleDeletePoolRecords,
-    handleDeletePool,
+    handleDeletePoolRecords: purgeRecords,
   };
 }
 

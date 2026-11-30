@@ -44,6 +44,6 @@ describe('public maintenance notice', () => {
     res.status.mockClear();
     await handler({ method: 'GET', headers: {} }, res);
     expect(res.status).toHaveBeenCalledWith(200);
-    expect(res.json).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ enabled: true }) }));
+    expect(res.json).toHaveBeenLastCalledWith(expect.objectContaining({ data: expect.objectContaining({ enabled: false }) }));
   });
 });

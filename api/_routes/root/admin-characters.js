@@ -52,7 +52,6 @@ function normalizeCharacterIds(value) {
     (Array.isArray(value) ? value : [])
       .map(item => normalizeId(item))
       .filter(Boolean)
-      .slice(0, 500)
   ));
 }
 
@@ -185,16 +184,22 @@ async function handleDeleteCharacters(res, adminClient, body) {
   if (characterIds.length === 0) {
     return sendError(res, 400, 'Character IDs are required', 'character_ids_required');
   }
+  if (characterIds.length > 500) return sendError(res, 400, '一次最多删除 500 个项目。', 'character_batch_limit');
 
-  const { error } = await adminClient
+  const { data, error } = await adminClient
     .from('characters')
     .delete()
-    .in('id', characterIds);
+    .in('id', characterIds)
+    .select('id');
   if (error) throw error;
+  const deletedIds = data.map(item => item.id);
+  const deletedSet = new Set(deletedIds);
 
   return res.status(200).json({
     success: true,
-    deletedCount: characterIds.length,
+    deletedCount: deletedIds.length,
+    deletedIds,
+    missingIds: characterIds.filter(id => !deletedSet.has(id)),
   });
 }
 
@@ -203,6 +208,7 @@ async function handleBatchUpdateCharacters(res, adminClient, body) {
   if (characterIds.length === 0) {
     return sendError(res, 400, 'Character IDs are required', 'character_ids_required');
   }
+  if (characterIds.length > 500) return sendError(res, 400, '一次最多编辑 500 个项目。', 'character_batch_limit');
 
   const currentItems = await loadCharacters(adminClient, { ids: characterIds });
   const updates = buildCharacterBatchUpdates(
@@ -211,17 +217,29 @@ async function handleBatchUpdateCharacters(res, adminClient, body) {
     new Date().toISOString()
   );
 
+  const updatedIds = [];
+  const failedIds = [];
   for (const item of updates) {
-    const { error } = await adminClient
-      .from('characters')
-      .update(item.updates)
-      .eq('id', item.id);
-    if (error) throw error;
+    try {
+      const { data, error } = await adminClient
+        .from('characters')
+        .update(item.updates)
+        .eq('id', item.id)
+        .select('id');
+      if (error || !data?.length) failedIds.push(item.id);
+      else updatedIds.push(...data.map(row => row.id));
+    } catch {
+      failedIds.push(item.id);
+    }
   }
+  const found = new Set(currentItems.map(item => item.id));
 
   return res.status(200).json({
     success: true,
-    updateCount: updates.length,
+    updateCount: updatedIds.length,
+    updatedIds,
+    failedIds,
+    missingIds: characterIds.filter(id => !found.has(id)),
   });
 }
 

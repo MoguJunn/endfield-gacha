@@ -9,6 +9,7 @@ import {
   getSupabaseAdminClient,
 } from '../../_lib/authAdmin.js';
 import { normalizeGeneratedAuthActionLink } from '../../_lib/authActionLinks.js';
+import { validateAccountPassword } from '../../../src/utils/authSecurity.js';
 import {
   evaluateAuthSecurityRisk,
   getRequesterIp,
@@ -539,10 +540,10 @@ export default async function handler(req, res) {
       return sendGenericResponse(res, { codeEntry: true });
     }
 
-    const password = normalizeString(body.password, 100);
+    const password = typeof body.password === 'string' ? body.password : '';
     const username = normalizeString(body.username, 50);
-    if (action === ACTIONS.REGISTER_CONFIRMATION && password.length < 8) {
-      await persistAudit('invalid_request', { reason: 'password_too_short' });
+    if (action === ACTIONS.REGISTER_CONFIRMATION && !validateAccountPassword(password).isValid) {
+      await persistAudit('invalid_request', { reason: 'password_policy' });
       return res.status(400).json({ success: false, error: 'Invalid password' });
     }
 

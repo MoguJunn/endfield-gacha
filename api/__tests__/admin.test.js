@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   createSupabaseAccessTokenClient: vi.fn(),
   getSupabaseAnonServerClient: vi.fn(),
   findAuthUserByEmail: vi.fn(),
-  listMergedAdminUsers: vi.fn(),
+  readAdminUserDirectory: vi.fn(),
   parseRequestedJobIds: vi.fn(() => ['official-announcements']),
   runOpsAutomationJobs: vi.fn(),
   runMailOutboxWorker: vi.fn(),
@@ -40,7 +40,7 @@ vi.mock('../_lib/authAdmin.js', () => ({
   createSupabaseAccessTokenClient: mocks.createSupabaseAccessTokenClient,
   getSupabaseAnonServerClient: mocks.getSupabaseAnonServerClient,
   findAuthUserByEmail: mocks.findAuthUserByEmail,
-  listMergedAdminUsers: mocks.listMergedAdminUsers,
+  readAdminUserDirectory: mocks.readAdminUserDirectory,
 }));
 
 vi.mock('../_lib/opsAutomation.js', () => ({
@@ -231,13 +231,14 @@ function createAdminUserDataClient({ role = 'super_admin', historyDeleteError = 
           filters: [...query.filters],
         });
         const error = table === 'history' ? historyDeleteError : poolsDeleteError;
-        return Promise.resolve({ data: null, error }).then(resolve, reject);
+        return Promise.resolve({ data: null, error, count: state.history.length }).then(resolve, reject);
       },
     };
     return query;
   }
 
   return {
+    rpc: vi.fn(async name => ({ data: name === 'read_admin_user_history_pools' ? state.pools : null, error: null })),
     from: vi.fn((table) => {
       if (table === 'profiles') {
         return createProfilesQuery(role);
@@ -885,13 +886,13 @@ describe('api/admin handler', () => {
     }));
   });
 
-  it('returns merged users for the users route', async () => {
+  it('returns a page of Auth users for the users route', async () => {
     const adminClient = createAdminClient();
     mocks.getSupabaseAdminClient.mockReturnValue(adminClient);
-    mocks.listMergedAdminUsers.mockResolvedValue([
+    mocks.readAdminUserDirectory.mockResolvedValue({ total: 2, page: 1, limit: 100, users: [
       { id: 'user-1', email: 'one@example.com' },
       { id: 'user-2', email: 'two@example.com' },
-    ]);
+    ] });
 
     const req = createRequest({
       method: 'GET',
@@ -903,9 +904,12 @@ describe('api/admin handler', () => {
     await handler(req, res);
 
     expect(res.statusCode).toBe(200);
-    expect(mocks.listMergedAdminUsers).toHaveBeenCalledWith(adminClient, { repairProfiles: true });
+    expect(mocks.readAdminUserDirectory).toHaveBeenCalledWith(adminClient, expect.any(URLSearchParams));
     expect(res.body).toEqual({
       success: true,
+      total: 2,
+      page: 1,
+      limit: 100,
       users: [
         { id: 'user-1', email: 'one@example.com' },
         { id: 'user-2', email: 'two@example.com' },
@@ -927,12 +931,8 @@ describe('api/admin handler', () => {
     await handler(req, res);
 
     expect(res.statusCode).toBe(200);
-    expect(adminClient.from).toHaveBeenCalledWith('pools');
+    expect(adminClient.rpc).toHaveBeenCalledWith('read_admin_user_history_pools', { p_user_id: 'target-user-id' });
     expect(adminClient.from).toHaveBeenCalledWith('history');
-    expect(adminClient.__userDataState.poolFilters).toContainEqual({
-      column: 'user_id',
-      value: 'target-user-id',
-    });
     expect(adminClient.__userDataState.historyFilters).toContainEqual({
       column: 'user_id',
       value: 'target-user-id',
@@ -993,13 +993,13 @@ describe('api/admin handler', () => {
       success: true,
       action: 'purgePoolRecords',
       deleted: {
-        history: true,
-        pools: false,
+        history: 1,
+        pools: 0,
       },
     });
   });
 
-  it('deletes a target pool and its records through the admin user-data route', async () => {
+  it('treats the legacy deletePool action as a purge of the user’s records', async () => {
     const adminClient = createAdminUserDataClient();
     mocks.getSupabaseAdminClient.mockReturnValue(adminClient);
 
@@ -1026,21 +1026,14 @@ describe('api/admin handler', () => {
           { column: 'pool_id', value: 'pool-1' },
         ],
       },
-      {
-        table: 'pools',
-        filters: [
-          { column: 'user_id', value: 'target-user-id' },
-          { column: 'pool_id', value: 'pool-1' },
-        ],
-      },
     ]);
     expect(res.body).toMatchObject({
       success: true,
       action: 'deletePool',
       poolId: 'pool-1',
       deleted: {
-        history: true,
-        pools: true,
+        history: 1,
+        pools: 0,
       },
     });
   });

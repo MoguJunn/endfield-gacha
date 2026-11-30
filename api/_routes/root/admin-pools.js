@@ -396,19 +396,21 @@ async function upsertPoolWithAliases(adminClient, {
   updatePayload,
   aliasRows,
   poolCharacterRows = [],
+  expectedUpdatedAt = null,
 }) {
-  const { error } = await adminClient.rpc('admin_save_pool_catalog', {
+  const { error } = await adminClient.rpc('save_pool_catalog_checked', {
     p_pool_id: poolId,
     p_insert_payload: insertPayload,
     p_update_payload: updatePayload,
     p_alias_rows: aliasRows,
     p_pool_character_rows: poolCharacterRows,
     p_actor_user_id: actorUserId || null,
+    p_expected_updated_at: expectedUpdatedAt,
   });
 
   if (!error) return;
   if (error.code === 'PGRST202') {
-    throw new Error('缺少目录管理数据库迁移，请先执行 2026100912_admin_pool_catalog_roster_and_recalculation.sql');
+    throw new Error('缺少共享卡池目录数据库迁移');
   }
   throw error;
 }
@@ -535,9 +537,12 @@ async function handleSavePool(res, adminClient, authResult, body) {
   if (!editingPool && existing?.length) return sendError(res, 409, '卡池 ID 已存在', 'pool_id_exists');
 
   if (editingPool) {
-
+    if (!Number.isFinite(Date.parse(editingPool.updated_at))) {
+      return sendError(res, 409, '请刷新页面后重新打开卡池编辑器', 'pool_catalog_version_required');
+    }
     await upsertPoolWithAliases(adminClient, {
       actorUserId: authResult.user.id,
+      expectedUpdatedAt: editingPool.updated_at,
       poolId: targetPoolId,
       insertPayload: {
         ...poolData,
@@ -759,16 +764,13 @@ async function handleDelete(req, res, adminClient) {
     return sendError(res, 400, 'Pool ID is required', 'pool_id_required');
   }
 
-  const { error: rosterError } = await adminClient
-    .from('pool_characters')
-    .delete()
-    .eq('pool_id', poolId);
-  if (rosterError) throw rosterError;
-
-  const { error } = await adminClient
-    .from('pools')
-    .delete()
-    .eq('pool_id', poolId);
+  if (!Number.isFinite(Date.parse(body.expectedUpdatedAt))) {
+    return sendError(res, 409, '请刷新页面后重新核对要删除的卡池', 'pool_catalog_version_required');
+  }
+  const { error } = await adminClient.rpc('delete_pool_catalog_checked', {
+    p_pool_id: poolId,
+    p_expected_updated_at: body.expectedUpdatedAt,
+  });
   if (error) throw error;
 
   return res.status(200).json({
@@ -829,6 +831,12 @@ export default async function adminPoolsHandler(req, res) {
     }
     await handleDelete(req, res, adminClient);
   } catch (error) {
+    if (error?.code === '40001' && error?.message?.includes('pool_catalog_edit_conflict')) {
+      return sendError(res, 409, '卡池已被其他操作更新，请刷新后核对名单', 'pool_catalog_edit_conflict');
+    }
+    if (error?.code === 'P0002' && error?.message?.includes('pool_not_found')) {
+      return sendError(res, 404, '卡池不存在', 'pool_not_found');
+    }
     if (error?.message?.includes('pool_alias_conflict')) {
       return sendError(res, 409, '卡池别名已关联其他卡池，请先核对别名归属', 'pool_alias_conflict');
     }

@@ -172,8 +172,9 @@ function createAdminClient() {
       }
 
       if (query.operation === 'delete') {
+        const deleted = state.characters.filter(row => matchesFilters(row, query.filters));
         state.characters = state.characters.filter(row => !matchesFilters(row, query.filters));
-        return { data: null, error: null };
+        return { data: query.selection === 'id' ? deleted.map(({ id }) => ({ id })) : null, error: null };
       }
       if (query.operation === 'update') {
         state.characters = state.characters.map(row => (
@@ -181,7 +182,9 @@ function createAdminClient() {
             ? { ...row, ...query.payload }
             : row
         ));
-        return { data: null, error: null };
+        return { data: query.selection === 'id'
+          ? state.characters.filter(row => matchesFilters(row, query.filters)).map(({ id }) => ({ id }))
+          : null, error: null };
       }
 
       return {
@@ -318,6 +321,7 @@ describe('/api/admin-characters', () => {
     expect(res.body).toMatchObject({
       success: true,
       updateCount: 1,
+      updatedIds: ['char-1'],
     });
     expect(adminClient.__state.calls).toEqual(expect.arrayContaining([
       expect.objectContaining({

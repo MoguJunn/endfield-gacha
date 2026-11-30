@@ -403,6 +403,8 @@ const CharacterManagement = ({ showToast, service = null, configAdapter = null, 
       <BatchEditDialog
         show={showBatchEditDialog}
         selectedCount={selectedIds.size}
+        hiddenSelectedCount={selectedIds.size - filteredCharacters.filter(item => selectedIds.has(item.id)).length}
+        selectedItems={showBatchEditDialog ? characters.filter(item => selectedIds.has(item.id)) : []}
         batchEditForm={batchEditForm}
         setBatchEditForm={setBatchEditForm}
         actionLoading={actionLoading}
