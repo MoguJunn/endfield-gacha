@@ -28,7 +28,8 @@ function getPoolLabelClass(poolTypeValue) {
 
 const BatchCard = React.memo(({ group, onEdit, onDeleteGroup, poolType, canEdit, showPoolName = false, poolMetaById = null }) => {
   const [isExpanded, setIsExpanded] = useState(false);
-  const { locale } = useI18n();
+  const { locale, isEnglish } = useI18n();
+  const ItemControl = canEdit ? 'button' : 'div';
   const entityType = poolType === 'weapon' ? 'weapon' : 'character';
   const groupPoolMeta = useMemo(() => {
     if (!showPoolName || !(poolMetaById instanceof Map)) {
@@ -69,7 +70,9 @@ const BatchCard = React.memo(({ group, onEdit, onDeleteGroup, poolType, canEdit,
     else counts[4]++;
   });
 
-  const isBatch = group.length >= 5; // 5连以上视为Batch展示
+  const originalSize = group.originalSize ?? group.length;
+  const isBatch = originalSize > 1;
+  const reference = group.groupReference || group.at(-1).record_id || group.at(-1).id;
   const hasHighRarity = counts[6] > 0 || counts[5] > 0;
 
   // 检查是否是免费十连
@@ -80,22 +83,19 @@ const BatchCard = React.memo(({ group, onEdit, onDeleteGroup, poolType, canEdit,
     <div className="bg-white dark:bg-zinc-900 border-b border-zinc-100 dark:border-zinc-800 last:border-0 transition-colors">
       {/* 折叠头部 - 可点击展开 */}
       <div
-        className="p-4 flex flex-col sm:flex-row sm:items-center gap-4 hover:bg-slate-50 dark:hover:bg-zinc-950 cursor-pointer"
-        onClick={() => setIsExpanded(!isExpanded)}
+        className="p-4 flex flex-col sm:flex-row sm:items-center gap-4 hover:bg-slate-50 dark:hover:bg-zinc-950"
       >
         {/* Header Info */}
         <div className="w-36 shrink-0">
-          <div className="text-sm font-black text-slate-700 dark:text-zinc-300 font-mono mb-1 flex items-center gap-2">
-            {group.length === 1 ? (
-              <>No.{group[0].globalIndex}</>
-            ) : (
-              <>No.{group[0].globalIndex} - {group[group.length - 1].globalIndex}</>
-            )}
+          <button type="button" aria-expanded={isExpanded} onClick={() => setIsExpanded(value => !value)}
+            className="max-w-full text-sm font-black text-slate-700 dark:text-zinc-300 font-mono mb-1 flex items-center gap-2"
+            title={String(reference || '')}>
+            <span className="min-w-0 truncate">#{reference}</span>
             <ChevronDown
               size={14}
               className={`text-slate-400 transition-transform ${isExpanded ? 'rotate-180' : ''}`}
             />
-          </div>
+          </button>
           {groupPoolMeta && (
             <div
               className={`mb-1 max-w-[8.5rem] truncate text-[11px] font-bold ${groupPoolMeta.className}`}
@@ -117,6 +117,9 @@ const BatchCard = React.memo(({ group, onEdit, onDeleteGroup, poolType, canEdit,
             }`}>
               {isBatch ? (isFreePull ? '免费十连' : isInfoBookPull ? '情报书十连' : '十连/多抽') : (isInfoBookPull ? '情报书' : '单抽')}
             </span>
+            {originalSize !== group.length && (
+              <span className="text-xs text-slate-500">{isEnglish ? `${group.length} of ${originalSize} shown` : `命中 ${group.length} / ${originalSize} 条`}</span>
+            )}
             {/* 高星统计 */}
             {hasHighRarity && (
               <span className="text-[10px]">
@@ -125,7 +128,7 @@ const BatchCard = React.memo(({ group, onEdit, onDeleteGroup, poolType, canEdit,
                 {counts[5] > 0 && <span className="text-amber-500 font-bold">{counts[5]}×5★</span>}
               </span>
             )}
-            {isBatch && canEdit && (
+            {isBatch && canEdit && originalSize === group.length && (
               <button
                 onClick={(e) => {
                   e.stopPropagation();
@@ -168,8 +171,10 @@ const BatchCard = React.memo(({ group, onEdit, onDeleteGroup, poolType, canEdit,
                 }
 
                 return (
-                  <div
+                  <ItemControl
                     key={item.id}
+                    type={canEdit ? 'button' : undefined}
+                    aria-label={canEdit ? `${isEnglish ? 'Edit record' : '修改记录'} ${localizeHistoryItemName(item, { locale, type: entityType, fallback: item.id })}` : undefined}
                     onClick={canEdit ? (e) => { e.stopPropagation(); onEdit(item); } : undefined}
                     className={`
                       relative w-10 h-10 border-2 transition-all group ${getRecordPoolVersion(item) ? 'mb-4' : ''}
@@ -243,7 +248,7 @@ const BatchCard = React.memo(({ group, onEdit, onDeleteGroup, poolType, canEdit,
                         #{getRecordPoolVersion(item)}
                       </span>
                     )}
-                  </div>
+                  </ItemControl>
                 );
               })}
             </div>

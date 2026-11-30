@@ -15,7 +15,7 @@ function getRecordKey(record) {
 }
 
 function getRecordGroupKey(group = []) {
-  return group.map(getRecordKey).join('|') || 'empty-group';
+  return group.groupKey || group.map(getRecordKey).join('|') || 'empty-group';
 }
 
 function RecordGroupRow({

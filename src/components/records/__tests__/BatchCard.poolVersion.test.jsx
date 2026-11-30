@@ -20,7 +20,9 @@ describe('记录期次展示', () => {
     expect(screen.getAllByText('重构寻访')).toHaveLength(1);
     expect(screen.getByText('#1')).toBeTruthy();
     expect(screen.getByText('#2')).toBeTruthy();
-    fireEvent.click(screen.getByText('No.1 - 2'));
+    const toggle = screen.getByRole('button', { name: '#record-2' });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByText('#1')).toBeTruthy();
     expect(screen.getByText('#2')).toBeTruthy();
   });

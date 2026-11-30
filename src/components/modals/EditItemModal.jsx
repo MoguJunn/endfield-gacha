@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { AlertCircle, Layers, Save, Search, Swords, Trash2, UserRound, X } from 'lucide-react';
 import { characterCache } from '../../utils/characterUtils.js';
 import { useI18n } from '../../i18n/index.js';
+import useModalDialog from '../../hooks/useModalDialog.js';
 
 /**
  * 编辑记录弹窗组件
@@ -146,6 +147,7 @@ function CatalogItemCard({ item, selected, onSelect, t }) {
 
 const EditItemModal = React.memo(({ item, onClose, onUpdate, onDelete, pools = [] }) => {
   const { t, locale } = useI18n();
+  const dialogRef = useModalDialog(Boolean(item));
   const [catalogItems, setCatalogItems] = useState(() => characterCache.getAll());
   const [search, setSearch] = useState('');
   const [activeItemType, setActiveItemType] = useState('character');
@@ -269,8 +271,12 @@ const EditItemModal = React.memo(({ item, onClose, onUpdate, onDelete, pools = [
   };
 
   return (
-    <div className="app-modal-backdrop fixed inset-0 z-50 bg-black/50 backdrop-blur-sm animate-fade-in" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label={t('records.editor.title')} className="app-modal-panel w-full max-w-6xl bg-white shadow-2xl animate-scale-up dark:bg-zinc-900" onClick={e => e.stopPropagation()}>
+    <dialog ref={dialogRef}
+      aria-label={t('records.editor.title')}
+      className="app-modal-backdrop fixed inset-0 m-0 h-full max-h-none w-full max-w-none bg-black/50 backdrop-blur-sm [&:not([open])]:hidden"
+      onClick={event => { if (!saving && event.target === event.currentTarget) onClose(); }}
+      onCancel={event => { event.preventDefault(); if (!saving) onClose(); }}>
+      <div className="app-modal-panel w-full max-w-6xl bg-white shadow-2xl animate-scale-up dark:bg-zinc-900">
         <div className="app-modal-header p-3 sm:p-4 border-b border-zinc-100 dark:border-zinc-800 bg-slate-50 dark:bg-zinc-950 flex gap-3 justify-between items-center">
           <div className="min-w-0">
             <h3 className="font-bold text-slate-700 dark:text-zinc-300">{t('records.editor.title')}</h3>
@@ -487,7 +493,7 @@ const EditItemModal = React.memo(({ item, onClose, onUpdate, onDelete, pools = [
           </div>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 });
 

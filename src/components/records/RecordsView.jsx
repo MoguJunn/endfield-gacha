@@ -38,7 +38,7 @@ function buildDatePresetRange(preset) {
     start.setHours(0, 0, 0, 0);
     return {
       dateFrom: toDateTimeInputValue(start),
-      dateTo: toDateTimeInputValue(now)
+      dateTo: toDateTimeInputValue(now), dateToExactMs: now.getTime()
     };
   }
 
@@ -48,7 +48,7 @@ function buildDatePresetRange(preset) {
     start.setDate(start.getDate() - days);
     return {
       dateFrom: toDateTimeInputValue(start),
-      dateTo: toDateTimeInputValue(now)
+      dateTo: toDateTimeInputValue(now), dateToExactMs: now.getTime()
     };
   }
 
@@ -56,13 +56,13 @@ function buildDatePresetRange(preset) {
     const start = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
     return {
       dateFrom: toDateTimeInputValue(start),
-      dateTo: toDateTimeInputValue(now)
+      dateTo: toDateTimeInputValue(now), dateToExactMs: now.getTime()
     };
   }
 
   return {
     dateFrom: '',
-    dateTo: ''
+    dateTo: '', dateToExactMs: null
   };
 }
 
@@ -99,7 +99,7 @@ function buildFilterStats(groupedHistory = []) {
   };
 
   groupedHistory.forEach((group) => {
-    const isBatch = group.length > 1;
+    const isBatch = (group.originalSize ?? group.length) > 1;
     if (isBatch) {
       stats.pullMode.batchGroups += 1;
       stats.pullMode.batchPulls += group.length;
@@ -207,6 +207,7 @@ const RecordsView = ({
   const updateRecordFilter = useCallback((key, value) => {
     setRecordFilters(prev => ({
       ...prev,
+      ...(key === 'dateTo' ? { dateToExactMs: null } : {}),
       [key]: value
     }));
   }, []);

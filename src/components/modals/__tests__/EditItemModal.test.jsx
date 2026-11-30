@@ -1,9 +1,9 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import EditItemModal from '../EditItemModal.jsx';
-import { I18nProvider } from '../../../i18n/index.js';
+import { ensureLocaleMessages, I18nProvider } from '../../../i18n/index.js';
 
 const characterCacheMock = vi.hoisted(() => ({
   getAll: vi.fn(),
@@ -50,6 +50,9 @@ const baseItem = {
   special_type: null,
 };
 
+const originalShowModal = HTMLDialogElement.prototype.showModal;
+const originalClose = HTMLDialogElement.prototype.close;
+
 function renderModal(overrides = {}, locale = 'zh-CN') {
   const props = {
     item: baseItem,
@@ -69,10 +72,18 @@ function renderModal(overrides = {}, locale = 'zh-CN') {
 
 describe('EditItemModal', () => {
   beforeEach(() => {
+    HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
+    HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); };
     vi.clearAllMocks();
     characterCacheMock.getAll.mockReturnValue(catalogItems);
     characterCacheMock.load.mockReturnValue(new Promise(() => {}));
     characterCacheMock.searchByName.mockReturnValue(null);
+  });
+
+  afterEach(() => {
+    cleanup();
+    HTMLDialogElement.prototype.showModal = originalShowModal;
+    HTMLDialogElement.prototype.close = originalClose;
   });
 
   it('保存时间、卡池、目录目标、情报书和六星标记', async () => {
@@ -169,6 +180,7 @@ describe('EditItemModal', () => {
   });
 
   it('英文界面完整显示异常记录编辑动作', async () => {
+    await ensureLocaleMessages('en-US');
     renderModal({}, 'en-US');
 
     expect(await screen.findByRole('heading', { name: 'Edit Detailed Record' })).toBeInTheDocument();

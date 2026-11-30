@@ -53,6 +53,12 @@ function getRecordKey(item) {
   return getHistoryStableKey(item) || `${getHistoryPoolId(item) || 'pool'}:${getHistorySeqId(item)}:${getHistoryTimelineTimestampMs(item)}`;
 }
 
+function getGroupScope(item) {
+  const server = item.serverScope || item.server_scope || item.serverId || item.server_id || 'legacy';
+  const region = server === 'legacy' ? item.region || item.serverRegion || '' : '';
+  return JSON.stringify([item.user_id || item.userId || '', item.gameUid || item.game_uid || '', server, region, getHistoryPoolId(item)]);
+}
+
 function getDateTimeFilterMs(value) {
   if (!value) return null;
   const parsed = new Date(value).getTime();
@@ -88,20 +94,16 @@ function matchesRecordFilters(item, filters, poolTypeMap) {
 
   const timestamp = getHistoryTimelineTimestampMs(item);
   const fromMs = getDateTimeFilterMs(filters?.dateFrom);
-  const toMs = getDateTimeFilterMs(filters?.dateTo);
+  const exactEnd = Number.isFinite(filters?.dateToExactMs) ? filters.dateToExactMs : null;
+  const endMinute = getDateTimeFilterMs(filters?.dateTo);
   if (fromMs !== null && timestamp < fromMs) {
     return false;
   }
-  if (toMs !== null && timestamp > toMs) {
+  if (exactEnd !== null ? timestamp > exactEnd : endMinute !== null && timestamp >= endMinute + 60_000) {
     return false;
   }
 
   return true;
-}
-
-function getOriginalPullMode(item, groupSizeMap) {
-  const groupSize = groupSizeMap.get(getRecordKey(item)) || 1;
-  return groupSize > 1 ? 'batch' : 'single';
 }
 
 export function sortHistoryByTimelineAsc(left, right) {
@@ -141,7 +143,11 @@ export function buildGroupedHistory(currentPoolHistoryWithIndex = []) {
     const currTime = getHistoryTimelineTimestampMs(curr);
     const timeDiff = Math.abs(currTime - prevTime);
 
-    if (timeDiff <= 2000) {
+    const prevBatch = prev.batchId || prev.batch_id;
+    const currBatch = curr.batchId || curr.batch_id;
+    const sameScope = getGroupScope(prev) === getGroupScope(curr);
+    const sameBatch = prevBatch || currBatch ? Boolean(prevBatch && prevBatch === currBatch) : timeDiff <= 2000;
+    if (sameScope && sameBatch && getAcquisitionMethod(prev) === getAcquisitionMethod(curr)) {
       currentGroup.push(curr);
     } else {
       groups.push(currentGroup);
@@ -151,7 +157,14 @@ export function buildGroupedHistory(currentPoolHistoryWithIndex = []) {
 
   groups.push(currentGroup);
 
-  return groups.map(group => group.reverse());
+  return groups.map(group => {
+    const newest = group[0];
+    const groupReference = newest.record_id || getRecordKey(newest);
+    return Object.assign(group.reverse(), {
+      groupKey: JSON.stringify([getGroupScope(newest), newest.seqId || newest.seq_id || groupReference]),
+      groupReference,
+    });
+  });
 }
 
 /**
@@ -171,23 +184,14 @@ export function useCurrentPoolGroupedHistory(normalizedCurrentPoolHistory = [], 
 
   const poolTypeMap = useMemo(() => buildPoolTypeMap(poolsArray), [poolsArray]);
 
-  const groupSizeMap = useMemo(() => {
-    const map = new Map();
-    groupedHistory.forEach(group => {
-      group.forEach(item => {
-        map.set(getRecordKey(item), group.length);
-      });
-    });
-    return map;
-  }, [groupedHistory]);
-
   const filteredGroupedHistory = useMemo(() => {
     const hasRecordFilters = Boolean(
       (filters.rarity && filters.rarity !== 'all') ||
       (filters.method && filters.method !== 'all') ||
       (filters.poolType && filters.poolType !== 'all') ||
       filters.dateFrom ||
-      filters.dateTo
+      filters.dateTo ||
+      Number.isFinite(filters.dateToExactMs)
     );
 
     const hasPullModeFilter = filters.pullMode && filters.pullMode !== 'all';
@@ -196,20 +200,15 @@ export function useCurrentPoolGroupedHistory(normalizedCurrentPoolHistory = [], 
       return groupedHistory;
     }
 
-    const recordFilteredHistory = currentPoolHistoryWithIndex.filter(item =>
-      matchesRecordFilters(item, filters, poolTypeMap)
-    );
-
-    const recordFilteredGroups = buildGroupedHistory(recordFilteredHistory);
-
-    if (!hasPullModeFilter) {
-      return recordFilteredGroups;
-    }
-
-    return recordFilteredGroups.filter(group =>
-      group.some(item => getOriginalPullMode(item, groupSizeMap) === filters.pullMode)
-    );
-  }, [currentPoolHistoryWithIndex, filters, groupedHistory, groupSizeMap, poolTypeMap]);
+    return groupedHistory.flatMap(group => {
+      const mode = group.length > 1 ? 'batch' : 'single';
+      if (hasPullModeFilter && mode !== filters.pullMode) return [];
+      const visible = hasRecordFilters ? group.filter(item => matchesRecordFilters(item, filters, poolTypeMap)) : group;
+      if (!visible.length) return [];
+      if (visible.length === group.length) return [group];
+      return [Object.assign(visible, { originalSize: group.length, groupKey: group.groupKey, groupReference: group.groupReference })];
+    });
+  }, [filters, groupedHistory, poolTypeMap]);
 
   return {
     groupedHistory,
