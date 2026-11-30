@@ -5,7 +5,7 @@ import GachaModals from '../GachaModals.jsx';
 
 vi.mock('../../../AuthModal', () => ({ default: () => null }));
 vi.mock('../../../hooks/app/usePersonalGameAccounts.js', () => ({ usePersonalGameAccounts: () => [{ gameUid: 'same', serverId: '1' }] }));
-vi.mock('../../../i18n/index.js', () => ({ useI18n: () => ({ t: key => key, locale: 'zh-CN', isEnglish: false,
+vi.mock('../../../i18n/index.js', async importOriginal => ({ ...await importOriginal(), useI18n: () => ({ t: key => key, locale: 'zh-CN', isEnglish: false,
   formatNumber: String, formatDateTime: String }) }));
 
 const base = { pools: [], history: [], accounts: [{ gameUid: 'same', nickName: '测试' }] };

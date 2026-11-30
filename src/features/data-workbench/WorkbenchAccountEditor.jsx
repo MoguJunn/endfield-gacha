@@ -15,7 +15,7 @@ import WorkbenchHistoryEditor from './WorkbenchHistoryEditor.jsx';
 
 const Questionnaire = lazy(() => import('./WorkbenchQuestionnaire.jsx'));
 const ScreenshotImport = lazy(() => import('./WorkbenchScreenshotImport.jsx'));
-const ConversionGuide = lazy(() => import('./WorkbenchConversionGuide.jsx'));
+const JsonWorkspace = lazy(() => import('./WorkbenchJsonWorkspace.jsx'));
 const FileImport = lazy(() => import('./WorkbenchFileImport.jsx'));
 const RevisionDialog = lazy(() => import('./WorkbenchRevisionDialog.jsx'));
 const EMPTY_CHANGES = [];
@@ -37,6 +37,7 @@ export default function WorkbenchAccountEditor({ ownerId, scope, pools, entities
   const [showFiveStars, setShowFiveStars] = useState(true);
   const [flow, setFlow] = useState('');
   const [originalFile, setOriginalFile] = useState(null);
+  const [collectedInput, setCollectedInput] = useState(null);
   const [revisionsOpen, setRevisionsOpen] = useState(false);
   const [questionnaireScope, setQuestionnaireScope] = useState(null);
   const [editing, setEditing] = useState(null);
@@ -181,6 +182,7 @@ export default function WorkbenchAccountEditor({ ownerId, scope, pools, entities
     }
   }
   const inputProps = { scope, pools: questionnaireScope ? pools.filter(pool => pool.id === questionnaireScope) : pools, entities, selectedPoolId, mode: selectedHistory.length || selectedEntries.length ? 'edit' : 'add', existingHistory: projectedHistory, existingEntries: projectedEntries.map(entry => ({ ...entry, scope })), onApply: applyInput, onClose: () => { setFlow(''); setQuestionnaireScope(null); } };
+  const reviewCollectedInput = result => { setCollectedInput(result); setFlow('editor'); };
   const editEntry = entry => {
     if (isWorkbenchPoolUnopened(pools.find(pool => pool.id === entry.poolId))) return;
     if (entry._historyRecord) { setHistoryEditing(entry._historyRecord); return; }
@@ -236,16 +238,16 @@ export default function WorkbenchAccountEditor({ ownerId, scope, pools, entities
       <div className="wb-method-options">
         <button onClick={() => setFlow('questionnaire')}><ClipboardList size={23} /><strong>逐卡池问卷</strong><span>有截图或记得数据，逐步回答已知信息</span></button>
         <button onClick={() => setFlow('screenshot')}><ImagePlus size={23} /><strong>小黑盒截图识别</strong><span>适用于小黑盒及高度相似的时间线截图</span></button>
-        <button onClick={() => setFlow('conversion')}><FileJson size={23} /><strong>转换其他平台文件</strong><span>下载模板、复制 Prompt，转换后读取草稿</span></button>
+        <button onClick={() => reviewCollectedInput(null)}><FileJson size={23} /><strong>表单、JSON 或 AI 导入</strong><span>直接填写、粘贴 JSON，或复制转换提示词</span></button>
       </div>
     </WorkbenchDialog>}
     <Suspense fallback={flow && flow !== 'choose' ? <WorkbenchDialog title="正在加载录入模块" onClose={() => setFlow('')}><p role="status">请稍候…</p></WorkbenchDialog> : null}>
       {revisionsOpen && <RevisionDialog pools={pools} onClose={() => setRevisionsOpen(false)} onReverted={async () => {
         setValidation(null); setWarningsAccepted(false); await reload(); await onRefresh?.();
       }} />}
-      {flow === 'questionnaire' && <Questionnaire {...inputProps} readDelayMs={questionnaireReadDelayMs} />}
-      {flow === 'screenshot' && <ScreenshotImport {...inputProps} />}
-      {flow === 'conversion' && <ConversionGuide {...inputProps} onImportOriginal={file => {
+      {flow === 'questionnaire' && <Questionnaire {...inputProps} onApply={reviewCollectedInput} readDelayMs={questionnaireReadDelayMs} />}
+      {flow === 'screenshot' && <ScreenshotImport {...inputProps} onApply={reviewCollectedInput} />}
+      {flow === 'editor' && <JsonWorkspace {...inputProps} initial={collectedInput || undefined} onImportOriginal={file => {
         setOriginalFile(file); setFlow('file'); setQuestionnaireScope(null);
       }} />}
       {flow === 'file' && <FileImport initialFile={originalFile} onClose={() => {

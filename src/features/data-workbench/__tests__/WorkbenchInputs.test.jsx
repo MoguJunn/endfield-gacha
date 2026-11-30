@@ -1,8 +1,10 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { EditorView } from '@codemirror/view';
 import WorkbenchQuestionnaire from '../WorkbenchQuestionnaire.jsx';
-import WorkbenchConversionGuide from '../WorkbenchConversionGuide.jsx';
+import WorkbenchJsonWorkspace from '../WorkbenchJsonWorkspace.jsx';
+import { I18nProvider } from '../../../i18n/index.js';
 import { buildWorkbenchConversionTemplate } from '../importConvertPrompt.js';
 
 const scope = { gameUid: 'game-123', serverScope: 'cn-1' };
@@ -218,34 +220,44 @@ describe('workbench questionnaire', () => {
   });
 });
 
-describe('workbench conversion guide', () => {
+describe('workbench JSON editor and AI conversion', () => {
+  beforeEach(() => vi.useRealTimers());
   const originalLcx = JSON.stringify({ code: 0, data: { uid: '123', total: 1,
-    list: [{ seqId: '1', poolName: '原始卡池', charName: '未知角色', rarity: 3 }] } });
+    list: [{ seqId: '1', poolName: '原始卡池', charName: '未知角色', rarity: 3 }] } }, null, 2);
+  const open = props => render(<I18nProvider initialLocale="zh-CN"><WorkbenchJsonWorkspace {...common} {...props} /></I18nProvider>);
+  const json = async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'JSON', exact: true }));
+    const field = await screen.findByRole('textbox', { name: '记录 JSON' });
+    return EditorView.findFromDOM(field);
+  };
+  const editJson = (view, insert) => act(() => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert }, userEvent: 'input' }));
+  const applyJson = async () => {
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '应用 JSON 修改' })));
+  };
   it('recognizes an original LCX TXT and hands off the same file without converting its unknown records', async () => {
     const onImportOriginal = vi.fn();
     const callbacks = handlers();
-    render(<WorkbenchConversionGuide {...common} {...callbacks} onImportOriginal={onImportOriginal} />);
-    const input = screen.getByLabelText('选择转换后的 JSON 文件');
+    open({ ...callbacks, onImportOriginal });
+    const input = screen.getByLabelText('读取 JSON 文件');
     expect(input.accept).toContain('.txt');
     const file = new File([originalLcx], '抽卡记录.txt', { type: 'text/plain' });
     Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue(originalLcx) });
     await act(async () => { fireEvent.change(input, { target: { files: [file] } }); });
-    expect(screen.getByRole('status')).toHaveTextContent('已识别离愁轩原始记录，共 1 条');
-    expect(screen.getByRole('button', { name: '加入本次草稿' })).toBeDisabled();
+    expect(screen.getByText(/已识别离愁轩原始记录/)).toBeVisible();
+    expect(screen.getByRole('button', { name: '加入工作台草稿' })).toBeDisabled();
     expect(onImportOriginal).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '按原始文件导入' }));
     expect(onImportOriginal).toHaveBeenCalledWith(file);
     expect(callbacks.onApply).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByLabelText('或粘贴转换后的 JSON'), { target: { value: '{}' } });
+    fireEvent.click(screen.getByRole('button', { name: '返回补录' }));
     expect(screen.queryByRole('button', { name: '按原始文件导入' })).not.toBeInTheDocument();
   });
 
   it('recognizes pasted original JSON and leaves the conversion checker unused', async () => {
-    vi.useRealTimers();
     const onImportOriginal = vi.fn();
-    render(<WorkbenchConversionGuide {...common} {...handlers()} onImportOriginal={onImportOriginal} />);
-    fireEvent.change(screen.getByLabelText('或粘贴转换后的 JSON'), { target: { value: originalLcx } });
-    fireEvent.click(screen.getByRole('button', { name: '检查转换内容' }));
+    open({ ...handlers(), onImportOriginal });
+    editJson(await json(), originalLcx);
+    await applyJson();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '按原始文件导入' }));
     const file = onImportOriginal.mock.calls[0][0];
@@ -267,28 +279,29 @@ describe('workbench conversion guide', () => {
     });
     URL.revokeObjectURL = vi.fn();
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-    render(<WorkbenchConversionGuide {...common} {...handlers()} />);
+    open(handlers());
+    expect(screen.getByRole('region', { name: 'AI 转换与 JSON 模板' })).toBeVisible();
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: '复制转换提示词' }));
+      fireEvent.click(screen.getByRole('button', { name: '复制提示词' }));
     });
     expect(writeText.mock.calls[0][0]).toContain('DeepSeek');
     expect(writeText.mock.calls[0][0]).toContain('game-123');
-    fireEvent.click(screen.getByRole('button', { name: '下载 JSON 模板' }));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '下载模板' })));
     expect(downloaded.type).toBe('application/json;charset=utf-8');
-    expect(screen.getByRole('status')).toHaveTextContent('已下载');
     URL.createObjectURL = previousCreate;
     URL.revokeObjectURL = previousRevoke;
   });
 
-  it('checks converted JSON before returning ledger entries and keeps the confirmation open', async () => {
+  it('moves converted JSON into the form and stages it only after confirmation', async () => {
     const callbacks = handlers();
-    render(<WorkbenchConversionGuide {...common} {...callbacks} />);
-    expect(screen.getByRole('button', { name: '加入本次草稿' })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText('或粘贴转换后的 JSON'), { target: { value: convertedPayload() } });
-    fireEvent.click(screen.getByRole('button', { name: '检查转换内容' }));
-    expect(screen.getByText(/日期未知 1 行/)).toBeInTheDocument();
+    open(callbacks);
+    expect(screen.getByRole('button', { name: '加入工作台草稿' })).toBeDisabled();
+    editJson(await json(), convertedPayload());
+    await applyJson();
+    fireEvent.click(screen.getByRole('button', { name: '表单', exact: true }));
+    expect(screen.getByLabelText('总抽数')).toHaveValue(50);
     expect(callbacks.onApply).not.toHaveBeenCalled();
-    await addToDraft();
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '加入工作台草稿' })));
     expect(callbacks.onApply.mock.calls[0][0]).toMatchObject({
       entries: [
         {
@@ -298,23 +311,39 @@ describe('workbench conversion guide', () => {
         },
       ],
     });
-    expect(screen.getByRole('status')).toHaveTextContent('尚未保存');
     expect(callbacks.onClose).not.toHaveBeenCalled();
   });
 
-  it('reads a converted file into the checker and invalidates the preview after a text change', async () => {
-    render(<WorkbenchConversionGuide {...common} {...handlers()} />);
+  it('reads a converted file and blocks staging while the edited JSON is invalid', async () => {
+    open(handlers());
     const file = new File([convertedPayload()], 'converted.json', { type: 'application/json' });
     Object.defineProperty(file, 'text', { value: vi.fn().mockResolvedValue(convertedPayload()) });
     await act(async () => {
-      fireEvent.change(screen.getByLabelText('选择转换后的 JSON 文件'), { target: { files: [file] } });
+      fireEvent.change(screen.getByLabelText('读取 JSON 文件'), { target: { files: [file] } });
     });
-    expect(screen.getByLabelText('或粘贴转换后的 JSON')).toHaveValue(convertedPayload());
-    fireEvent.click(screen.getByRole('button', { name: '检查转换内容' }));
-    expect(screen.getByRole('button', { name: '加入本次草稿' })).toBeEnabled();
-    fireEvent.change(screen.getByLabelText('或粘贴转换后的 JSON'), { target: { value: '{}' } });
-    expect(screen.getByRole('button', { name: '加入本次草稿' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: '检查转换内容' }));
-    expect(within(screen.getByRole('dialog')).getByRole('alert')).toHaveTextContent('internal_json_v3');
+    expect(screen.getByRole('button', { name: '加入工作台草稿' })).toBeEnabled();
+    const editor = await json();
+    expect(JSON.parse(editor.state.doc.toString()).entries[0].values.totalPulls).toBe(50);
+    editJson(editor, '{}');
+    expect(screen.getByRole('button', { name: '加入工作台草稿' })).toBeDisabled();
+    await applyJson();
+    expect(within(screen.getByRole('dialog')).getByRole('alert')).toHaveTextContent('账号区服');
+  });
+
+  it('creates and stages a supplement entirely from the JSON tab', async () => {
+    const callbacks = handlers();
+    open(callbacks);
+    const editor = await json();
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '插入补录模板' })));
+    const draft = JSON.parse(editor.state.doc.toString());
+    expect(draft.entries).toMatchObject([{ poolId: 'pool-a', values: { totalPulls: null } }]);
+    draft.entries[0].values.totalPulls = 24;
+    editJson(editor, JSON.stringify(draft));
+    await applyJson();
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '加入工作台草稿' })));
+    expect(callbacks.onApply).toHaveBeenCalledWith(expect.objectContaining({ entries: [expect.objectContaining({
+      poolId: 'pool-a', values: expect.objectContaining({ totalPulls: 24 }),
+    })] }));
+    expect(screen.getByRole('button', { name: 'JSON', exact: true })).toHaveAttribute('aria-pressed', 'true');
   });
 });

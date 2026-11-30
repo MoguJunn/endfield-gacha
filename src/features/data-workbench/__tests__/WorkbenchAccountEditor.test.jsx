@@ -24,9 +24,9 @@ vi.mock('../WorkbenchScreenshotImport.jsx', () => ({ default: props => {
   input.props = props;
   return <div role="dialog" aria-label="截图测试录入"><button onClick={() => props.onApply(input.result)}>应用测试录入</button><button onClick={props.onClose}>关闭测试录入</button></div>;
 } }));
-vi.mock('../WorkbenchConversionGuide.jsx', () => ({ default: props => {
+vi.mock('../WorkbenchJsonWorkspace.jsx', () => ({ default: props => {
   input.props = props;
-  return <div role="dialog" aria-label="文件测试录入"><button onClick={() => props.onApply(input.result)}>应用测试录入</button><button onClick={props.onClose}>关闭测试录入</button></div>;
+  return <div role="dialog" aria-label="补录编辑器"><button onClick={() => props.onApply(props.initial || input.result)}>加入工作台草稿</button><button onClick={props.onClose}>关闭测试录入</button></div>;
 } }));
 vi.mock('../WorkbenchFileImport.jsx', () => ({ default: props => {
   input.fileProps = props;
@@ -65,7 +65,8 @@ async function applyInput(result, method = /逐卡池问卷/) {
   input.result = result;
   if (!screen.queryByRole('dialog', { name: '开始导入／修改' })) fireEvent.click(screen.getByRole('button', { name: '开始导入／修改' }));
   fireEvent.click(screen.getByRole('button', { name: method }));
-  fireEvent.click(await screen.findByRole('button', { name: '应用测试录入' }));
+  if (!method.test('表单、JSON 或 AI 导入')) fireEvent.click(await screen.findByRole('button', { name: '应用测试录入' }));
+  fireEvent.click(await screen.findByRole('button', { name: '加入工作台草稿' }));
 }
 async function validate() {
   fireEvent.click(screen.getByRole('button', { name: '规则验证', exact: true }));
@@ -100,12 +101,12 @@ describe('workbench account workspace', () => {
     render(<WorkbenchAccountEditor {...props} />);
     await loaded();
     fireEvent.click(screen.getByRole('button', { name: '开始导入／修改' }));
-    fireEvent.click(screen.getByRole('button', { name: /转换其他平台文件/ }));
-    await screen.findByRole('dialog', { name: '文件测试录入' });
+    fireEvent.click(screen.getByRole('button', { name: /表单、JSON 或 AI 导入/ }));
+    await screen.findByRole('dialog', { name: '补录编辑器' });
     const file = new File(['{}'], '抽卡记录.txt');
     act(() => input.props.onImportOriginal(file));
     await screen.findByRole('dialog', { name: '原始文件预览' });
-    expect(screen.queryByRole('dialog', { name: '文件测试录入' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: '补录编辑器' })).not.toBeInTheDocument();
     expect(input.fileProps.initialFile).toBe(file);
     expect(readWorkbenchSession('owner', scope).draft.entries).toEqual(draft.entries);
     fireEvent.click(screen.getByRole('button', { name: '关闭原始文件预览' }));
@@ -201,7 +202,7 @@ describe('workbench account workspace', () => {
     expect(service.commitWorkbenchEntries).not.toHaveBeenCalled();
   });
 
-  it.each([[/逐卡池问卷/, 'manual'], [/小黑盒截图识别/, 'xhh'], [/转换其他平台文件/, 'file']])('stages %s input and waits for a separate validation and save click', async (method, source) => {
+  it.each([[/逐卡池问卷/, 'manual'], [/小黑盒截图识别/, 'xhh'], [/表单、JSON 或 AI 导入/, 'file']])('stages %s input and waits for a separate validation and save click', async (method, source) => {
     render(<WorkbenchAccountEditor {...props} />);
     await loaded();
     const entry = detail({ source });
@@ -259,6 +260,7 @@ describe('workbench account workspace', () => {
     expect(input.props.existingEntries[0].scope).toEqual(scope);
     input.result = { entries: [{ entryId: 'new-input-id', kind: 'pool-ledger', poolId: 'pool', values: { drawMethod: 'normal', totalPulls: 51, sixStarCount: 1, fiveStarCount: 4, complete: false, acquisitions: [] } }] };
     fireEvent.click(screen.getByRole('button', { name: '应用测试录入' }));
+    fireEvent.click(await screen.findByRole('button', { name: '加入工作台草稿' }));
     const draft = readWorkbenchSession('owner', scope).draft;
     expect(draft.entries).toEqual([]);
     expect(draft.supplementChanges).toEqual([expect.objectContaining({ id: 'cloud-ledger', expectedRevision: 7, action: 'update', entry: expect.objectContaining({ entryId: 'saved-ledger-id', values: expect.objectContaining({ totalPulls: 51 }) }) })]);
@@ -385,7 +387,7 @@ describe('workbench account workspace', () => {
     await validate();
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota exceeded'); });
     fireEvent.click(screen.getByRole('button', { name: '保存导入／修改' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('未能保留精确提交请求');
+    await waitFor(() => expect(screen.getAllByRole('alert').some(alert => alert.textContent.includes('未能保留精确提交请求'))).toBe(true));
     expect(service.commitWorkbenchEntries).not.toHaveBeenCalled();
   });
 

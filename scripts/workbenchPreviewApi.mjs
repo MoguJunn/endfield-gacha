@@ -21,7 +21,7 @@ export function createWorkbenchPreviewApi({ pools, entities, initialHistory = []
       ...(method ? { isFree: method === 'free', is_free: method === 'free', isInfoBook: method === 'info_book', is_info_book: method === 'info_book',
         specialType: method === 'gift' ? 'gift' : null, special_type: method === 'gift' ? 'gift' : null } : {}) };
   };
-  return async function previewApi(req, url, json) {
+  async function handle(req, url, json) {
     if (url.pathname !== '/api/data-workbench') return false;
     if (req.method === 'GET') {
       if (url.searchParams.has('commitId')) {
@@ -86,5 +86,6 @@ export function createWorkbenchPreviewApi({ pools, entities, initialHistory = []
         supplementsDeleted: (body.supplementChanges || []).filter(change => change.action === 'delete').length, entryIds: added.map(row => row.id) };
       commits.set(body.commitId, { hash, result }); json(200, { success: true, result }); return true;
     } catch (failure) { json(400, { success: false, error: failure.message }); return true; }
-  };
+  }
+  return { handle, readModel: () => ({ history, entries: entries.filter(row => !row.deletedAt) }) };
 }

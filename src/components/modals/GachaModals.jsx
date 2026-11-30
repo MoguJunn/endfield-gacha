@@ -27,6 +27,7 @@ import { fetchAccountsList } from '../../utils/endfieldAuthChain.js';
 import { buildGameAccountServerTag, localizeGameAccountServerTag, normalizeGameAccountServerId } from '../../utils/gameAccountMetadata.js';
 import { buildPendingImportPreview, normalizeImportPreviewText } from './importPreviewUtils.js';
 import ImportAccountScopeNotice from '../../features/import/components/ImportAccountScopeNotice.jsx';
+import FileRecordReview from './FileRecordReview.jsx';
 
 const DEFAULT_POOL_FORM = {
   name: '',
@@ -947,6 +948,8 @@ export default function GachaModals({
                 ))}
               </div>
 
+              <FileRecordReview key={pendingImport.uploadId || pendingImport.createdAt} data={pendingImport.data} />
+
               {importPreview.fourStarPlaceholderCount > 0 && (
                 <p className="border border-sky-300 bg-sky-50 p-4 text-xs leading-5 text-sky-900 dark:border-sky-800 dark:bg-sky-950/20 dark:text-sky-200">
                   {locale === 'en-US'
@@ -1129,53 +1132,6 @@ export default function GachaModals({
               </div>
 
               <ImportAccountScopeNotice accounts={canOverrideImportAccount ? [confirmedImportAccount || importAccountForm] : importPreview.accounts} />
-
-              <div className="grid md:grid-cols-2 gap-4">
-                <div className="border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 p-4">
-                  <h4 className="text-sm font-black text-slate-900 dark:text-zinc-100 mb-3 flex items-center gap-2">
-                    <Star size={16} className="text-yellow-500" />
-                    {t('modals.import.sixStarDrops')}
-                  </h4>
-                  {importPreview.sixStarDrops.length > 0 ? (
-                    <div className="grid grid-cols-2 gap-2">
-                      {importPreview.sixStarDrops.map((drop) => (
-                        <div
-                          key={drop.name}
-                          className="flex items-center justify-between gap-2 bg-slate-100 dark:bg-zinc-900 px-3 py-2"
-                        >
-                          <span className="text-sm font-bold text-slate-800 dark:text-zinc-100 truncate">
-                            {drop.name}
-                          </span>
-                          <span className="text-xs font-black text-yellow-600 dark:text-endfield-yellow shrink-0">
-                            x{formatNumber(drop.count)}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="text-sm text-slate-500 dark:text-zinc-500">{t('modals.import.noSixStarDrops')}</p>
-                  )}
-                </div>
-
-                <div className="border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 p-4">
-                  <h4 className="text-sm font-black text-slate-900 dark:text-zinc-100 mb-3 flex items-center gap-2">
-                    <Layers size={16} className="text-blue-500" />
-                    {t('modals.import.poolBreakdown')}
-                  </h4>
-                  <div className="space-y-2">
-                    {importPreview.poolBreakdown.map((pool) => (
-                      <div key={pool.name} className="flex items-center justify-between gap-3">
-                        <span className="text-sm font-bold text-slate-700 dark:text-zinc-200 truncate">
-                          {pool.name}
-                        </span>
-                        <span className="text-xs font-black text-slate-500 dark:text-zinc-400 shrink-0">
-                          {formatNumber(pool.count)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
 
               <div className="text-xs space-y-2">
                 <p className="text-slate-500 dark:text-zinc-500">{t('modals.import.skipDuplicate')}</p>

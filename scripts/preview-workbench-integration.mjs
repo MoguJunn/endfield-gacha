@@ -4,6 +4,7 @@ import { createServer } from 'vite';
 import { buildPersonalAnalysisSnapshots } from '../src/utils/personalAnalysisSnapshot.js';
 import { createWorkbenchPreviewApi } from './workbenchPreviewApi.mjs';
 import { createRevisionPreviewApi } from './lib/workbenchRevisionPreviewApi.mjs';
+import { PERSONAL_ANALYSIS_SCHEMA_VERSION } from '../shared/personalAnalysisVersion.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const realAccount = process.argv.includes('--real-account');
@@ -31,10 +32,32 @@ const history = snapshot.history.map(row => ({ ...row, user_id: ownerId, game_ui
   server_scope: row.serverScope, server_id: row.serverScope, pool_id: row.poolId,
   character_id: row.characterId, record_id: row.record_id || row.id }));
 const revisionApi = revisions ? await createRevisionPreviewApi(snapshot) : null;
-const previewApi = revisionApi?.handle || createWorkbenchPreviewApi({ pools, entities: snapshot.entities, initialHistory: history });
+const previewApi = revisionApi || createWorkbenchPreviewApi({ pools, entities: snapshot.entities, initialHistory: history });
 const port = Number(process.env.WORKBENCH_INTEGRATION_PORT) || (realAccount ? 5187 : 5186);
+const accountGroups = new Map();
+if (!realAccount) {
+  for (const row of history) {
+    if (!row.gameUid || !row.serverScope || !row.name || !row.timestamp) continue;
+    const key = JSON.stringify([row.gameUid, row.serverScope]);
+    if (!accountGroups.has(key)) accountGroups.set(key, []);
+    accountGroups.get(key).push(row);
+  }
+}
+const sampleHistory = [...accountGroups.values()].slice(0, 2).flatMap(rows => [
+  ...rows.filter(row => Number(row.rarity) === 6).slice(0, 2),
+  ...rows.filter(row => Number(row.rarity) === 5),
+].slice(0, 4).map(row => ({
+    id: row.id, poolId: row.poolId, name: row.name, characterId: row.characterId,
+    gameUid: row.gameUid, serverScope: row.serverScope, serverId: row.server_id, region: row.region,
+    seqId: row.seqId, timestamp: row.timestamp, rarity: row.rarity, isFree: row.isFree, specialType: row.specialType,
+  })));
+const samplePoolIds = new Set(sampleHistory.map(row => row.poolId));
+const sampleFile = {
+  formatId: 'internal_json_v3', schemaVersion: '3.0.0', history: sampleHistory,
+  pools: pools.filter(pool => samplePoolIds.has(pool.id)).map(({ id, name, type }) => ({ id, name, type })),
+};
 const buildModel = async () => {
-  const current = revisionApi ? await revisionApi.readModel() : { history, entries: [] };
+  const current = await previewApi.readModel();
   const currentHistory = current.history.map(row => ({ ...row, user_id: ownerId }));
   const model = buildPersonalAnalysisSnapshots({ userId: ownerId, pools, history: currentHistory,
     characters: snapshot.entities, workbenchEntries: current.entries.map(row => ({ ...row, user_id: ownerId })),
@@ -66,8 +89,26 @@ const plugin = {
       }
       export default useAppInitialization;`;
     if (id.replaceAll('\\', '/').endsWith('/src/supabaseClient.js')) return 'export const supabase = null; export const isSupabaseRealtimeEnabled = () => false; export const isSupabaseConfigured = () => false;';
-    if (id.replaceAll('\\', '/').endsWith('/src/main.jsx')) return code.replace('{!isContributorDemoModeEnabled() && <Analytics />}', '').replace('{!isContributorDemoModeEnabled() && <SpeedInsights />}', '');
-    if (id.replaceAll('\\', '/').endsWith('/src/features/data-workbench/DataWorkbenchPage.jsx')) return code.replace('questionnaireReadDelayMs = 15000', 'questionnaireReadDelayMs = 0');
+    if (id.replaceAll('\\', '/').endsWith('/src/services/publicResourceClient.js')) return code.replace('return !IS_LOCAL_DEV;', 'return true;');
+    if (id.replaceAll('\\', '/').endsWith('/src/main.jsx')) return code.replaceAll('import.meta.env.VITE_VERCEL_OBSERVABILITY', "'false'");
+    if (id.replaceAll('\\', '/').endsWith('/src/features/data-workbench/DataWorkbenchPage.jsx')) {
+      const page = code.replace('questionnaireReadDelayMs = 15000', 'questionnaireReadDelayMs = 0');
+      if (realAccount) return page;
+      return page.replace('<section className="wb-beta-notice"', `<div className="wb-page-actions !justify-start mb-3 flex-wrap" aria-label="本地试用">
+        <button type="button" className="wb-button wb-button--primary" disabled={!user || !catalogReady} onClick={() => {
+          if (!confirmLeave()) return;
+          setDirty(false);
+          setAccountChoice(JSON.stringify(['DEMO-EMPTY', '1']));
+          setConfirmedScope({ gameUid: 'DEMO-EMPTY', serverScope: '1' });
+          setStartRequest(count => count + 1);
+        }}>试用 JSON 补录</button>
+        <button type="button" className="wb-button" disabled={!user} onClick={() => {
+          setArchiveFile(new File([${JSON.stringify(JSON.stringify(sampleFile))}], '补录核对示例.json', { type: 'application/json' }));
+          setSource('file');
+        }}>核对样例文件</button>
+      </div>
+      <section className="wb-beta-notice"`);
+    }
     return null;
   },
   transformIndexHtml() {
@@ -90,26 +131,32 @@ const plugin = {
         setTimeout(async () => { await server.close(); await revisionApi?.close(); process.exit(0); }, 100);
         return;
       }
-      if (await previewApi(req, url, json)) return;
+      if (await previewApi.handle(req, url, json)) return;
       if (url.pathname === '/api/bootstrap') return json(200, { success: true, data: { pools, siteConfig: { site_name: '终末地抽卡分析', site_version: '主站整合预览' } } });
       if (url.pathname === '/api/account-gacha-data') {
         if (req.method !== 'GET') return json(403, { success: false, error: '请在导入／修改页试用本机保存' });
         const { model, history: currentHistory } = await buildModel();
         if (url.searchParams.get('mode') === 'analysis') {
           const scope = model.scopes.find(item => item.scopeKey === url.searchParams.get('accountKey')) || model.scopes[0];
-          return json(200, { success: true, availability: 'ready', schemaVersion: 1, owner: model.owner, scope: scope?.payload,
+          return json(200, { success: true, availability: 'ready', schemaVersion: PERSONAL_ANALYSIS_SCHEMA_VERSION, owner: model.owner, scope: scope?.payload,
             source: 'local-integration-preview', meta: { ownerId, accountKey: scope?.scopeKey, rawIncluded: false } });
         }
         return json(200, { success: true, history: currentHistory, meta: { ownerId } });
       }
-      if (url.pathname === '/api/pool-rosters') return json(200, { success: true, data: {
-        rosters: Object.fromEntries(pools.map(pool => [pool.id, pool.rosterEntityIds.map(id => ({ pool_id: pool.id, character_id: id,
-          is_up: pool.rosterUpEntityIds?.includes(id), characters: snapshot.entities.find(entity => entity.id === id) }))])) } });
+      if (url.pathname === '/api/pool-rosters') {
+        const requested = new Set(url.searchParams.getAll('poolId'));
+        const poolRosters = Object.fromEntries(pools.filter(pool => !requested.size || requested.has(pool.id))
+          .map(pool => [pool.id, pool.rosterEntityIds.map(id => ({ pool_id: pool.id, character_id: id,
+            is_up: pool.rosterUpEntityIds?.includes(id), characters: snapshot.entities.find(entity => entity.id === id) }))]));
+        const rosterCounts = Object.fromEntries(Object.entries(poolRosters).map(([id, rows]) => [id, rows.length]));
+        return json(200, { success: true, data: { poolRosters, rosterCounts, rosters: poolRosters } });
+      }
       if (url.pathname === '/api/stats') {
         const type = url.searchParams.get('type');
         const { model } = await buildModel();
         return json(200, { success: true, data: type === 'characters' ? { characters: snapshot.entities }
-          : type === 'pools' ? { pools } : type === 'pool_counts' ? { counts: {} } : { totalPulls: model.owner.summary.total, pools, accounts: model.owner.accounts } });
+          : type === 'pools' || type === 'pool_catalog' ? { pools } : type === 'pool_counts' ? { counts: {} }
+            : { totalPulls: model.owner.summary.total, pools, accounts: model.owner.accounts } });
       }
       if (url.pathname.startsWith('/api/')) return json(200, { success: true, data: [], profile: { role: 'user' }, config: {}, unreadCount: 0 });
       // The preview cannot make production API or authentication requests.
