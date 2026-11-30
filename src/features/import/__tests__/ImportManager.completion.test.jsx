@@ -28,7 +28,9 @@ vi.mock('react-router-dom', async () => {
 });
 
 vi.mock('../../../stores', () => ({
-  useAuthStore: (selector) => selector({ user: harness.user }),
+  useAuthStore: Object.assign((selector) => selector({ user: harness.user }), {
+    getState: () => ({ user: harness.user }),
+  }),
   usePoolStore: (selector) =>
     selector({
       pools: [{ id: 'pool-1', name: '测试卡池' }],

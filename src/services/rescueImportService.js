@@ -113,21 +113,21 @@ export function planRescueSupplements(data, context) {
   return { entries, historyChanges: [], supplementChanges };
 }
 
-export async function importRescueSupplements(data) {
+export async function importRescueSupplements(data, requestOptions) {
   const account = data.accounts?.[0];
   const scope = { gameUid: account?.gameUid, serverScope: String(account?.serverId || '') };
   if (!scope.gameUid || !['1','2','3','bilibili'].includes(scope.serverScope)) throw new Error('请先选择有效的游戏账号和区服。');
-  const context = await loadWorkbenchContext(scope);
+  const context = await loadWorkbenchContext(scope, requestOptions);
   const operations = planRescueSupplements(data, context);
   const count = operations.entries.length + operations.supplementChanges.length;
   if (!count) return { saved: 0, skipped: data.workbenchEntries.length };
   if (count > 100) throw new Error('补录项目超过一次保存上限，请按卡池拆分文件。');
   const payload = { mode: 'pool-workspace', scope, draftId: data.workbenchEntries[0].draftId,
     commitId: rescueImportId(JSON.stringify([scope, operations])), draftRevision: 1, ...operations };
-  const validation = await validateWorkbenchWorkspace(payload);
+  const validation = await validateWorkbenchWorkspace(payload, requestOptions);
   if (!validation.preview?.canCommit || !validation.validationToken) {
     throw new Error(validation.preview?.issues?.map(issue => issue.message).slice(0,3).join('；') || '文件补录校验未通过，请在数据工作台核对。');
   }
-  await commitWorkbenchEntries({ ...payload, validationToken: validation.validationToken });
+  await commitWorkbenchEntries({ ...payload, validationToken: validation.validationToken }, requestOptions);
   return { saved: count, skipped: data.workbenchEntries.length-count };
 }

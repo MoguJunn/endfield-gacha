@@ -1243,6 +1243,17 @@ async function upsertHistoryGroupsWithOptionalColumnFallback(supabase, upsertGro
         break;
       }
 
+      if (onConflict === 'user_id,record_id' && isMissingHistoryConflictTargetError(result.error)) {
+        const { data: receipt, error } = await supabase.rpc('save_file_history_rows', {
+          p_user_id: pendingRows[0].user_id, p_rows: pendingRows, p_upload_id: null, p_batch_no: null,
+        });
+        if (error) throw error;
+        if (receipt?.conflicts !== 0 || receipt.inserted + receipt.existing !== pendingRows.length) {
+          throw new Error('旧格式抽卡记录与已有数据冲突或未全部确认');
+        }
+        break;
+      }
+
       if (group.serverScopeKey && isMissingHistoryConflictTargetError(result.error)) {
         if (onConflict === 'user_id,game_uid,server_scope,pool_id,seq_id') {
           onConflict = 'user_id,game_uid,pool_id,seq_id';

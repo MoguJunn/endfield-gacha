@@ -6,7 +6,7 @@ import {
   usePersonalAnalysisStore,
 } from '../../stores';
 import { supabase } from '../../supabaseClient';
-import { loadAccountGachaData, loadAllAccountGachaHistoryForAccounts } from '../../services/accountGachaDataService.js';
+import { loadAllAccountGachaHistoryForAccounts } from '../../services/accountGachaDataService.js';
 import { applyCloudDataToStores } from '../../utils/cloudDataSync.js';
 import {
   buildImportedGameAccountMetadataEntries,
@@ -14,16 +14,38 @@ import {
   saveGameAccountMetadata
 } from '../../utils/gameAccountMetadata.js';
 import {
-  clearPendingImportDraft,
-  loadPendingImportDraft,
-  savePendingImportDraft
+  DRAFT_STORAGE_KEY,
+  readOwnedImportDraft,
+  writeOwnedImportDraft,
 } from '../../utils/importPendingDraft.js';
 import { buildImportResultNotification } from '../../utils/notificationModel.js';
 import { resolveImportResultActionHref } from '../../utils/importResultSummary.js';
 import { characterCache } from '../../utils/characterUtils.js';
 import { useI18n } from '../../i18n/index.js';
 import { validateWorkbenchPoolOperations } from '../../../shared/workbenchPoolAvailability.js';
-import { filterImportedHistory } from '../../utils/importHistoryMerge.js';
+import { ACCOUNT_SERVER_LABEL_OPTIONS } from '../../utils/accountServerLabelCorrection.js';
+
+function parseXlsxOffThread(content, options, signal) {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('../../utils/xlsxImportWorker.js', import.meta.url), { type: 'module' });
+    const finish = (value, error) => {
+      signal.removeEventListener('abort', abort);
+      worker.terminate();
+      if (error) reject(error);
+      else resolve(value);
+    };
+    const abort = () => finish(null, signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    worker.onmessage = ({ data }) => finish(data.value, data.error ? new Error(data.error) : null);
+    worker.onerror = () => finish(null, new Error('Excel 解析线程无法运行，请重新选择文件。'));
+    try {
+      worker.postMessage({ content, options }, [content]);
+    } catch (error) {
+      finish(null, error);
+    }
+  });
+}
 
 function normalizeImportAccountOverride(accountOverride = null) {
   if (!accountOverride || typeof accountOverride !== 'object') {
@@ -38,7 +60,8 @@ function normalizeImportAccountOverride(accountOverride = null) {
   }
 
   const serverId = String(accountOverride.serverId || '').trim();
-  return { gameUid, nickName, ...(['1', '2', '3', 'bilibili'].includes(serverId) ? { serverId, serverScope: serverId, region: ['1', 'bilibili'].includes(serverId) ? 'cn' : 'intl' } : {}) };
+  const server = ACCOUNT_SERVER_LABEL_OPTIONS.find(option => option.serverId === serverId);
+  return { gameUid, nickName, ...(server ? { serverId, serverScope: serverId, region: server.region } : {}) };
 }
 
 function applyImportAccountOverride(importedData, accountOverride = null) {
@@ -77,6 +100,8 @@ export function useDataExportImport({
 }) {
   const { locale } = useI18n();
   const user = useAuthStore(state => state.user);
+  const authResolved = useAuthStore(state => state.authResolved);
+  const ownerId = user?.id || null;
   const pools = usePoolStore(state => state.pools);
   const currentPoolId = usePoolStore(state => state.currentPoolId);
   const currentGameUid = usePoolStore(state => state.currentGameUid);
@@ -91,58 +116,95 @@ export function useDataExportImport({
 
   const { savePoolToCloud, saveHistoryToCloud, refreshPersonalData } = cloudSync;
 
-  const [restoredDraftInfo] = useState(() => loadPendingImportDraft());
-  const [pendingImport, setPendingImportState] = useState(() => restoredDraftInfo.pendingImport);
+  const [draft, setPendingImportState] = useState(null);
+  const pendingImport = draft?.ownerId === ownerId ? draft : null;
   const [importWizardOpen, setImportWizardOpen] = useState(false);
-  const [hasShownDraftRestoreToast, setHasShownDraftRestoreToast] = useState(false);
-  const importInFlight = useRef(false);
+  const importInFlight = useRef(null);
+  const fileRequest = useRef(null);
+  const fileAwaitingSession = useRef(null);
+  const persistedDraft = useRef(null);
+  const storageFailure = useRef(null);
+
+  useEffect(() => {
+    const cancel = () => {
+      fileRequest.current?.abort();
+      importInFlight.current?.abort();
+      importInFlight.current = null;
+    };
+    const unsubscribe = useAuthStore.subscribe((state, previous) => {
+      if ((state.user?.id || null) === (previous.user?.id || null)) return;
+      if (previous.authResolved || previous.user) fileAwaitingSession.current = null;
+      const wasImporting = Boolean(importInFlight.current);
+      cancel();
+      if (wasImporting && state.syncing) state.setSyncing(false);
+      setPendingImportState(current => current?.progress && current.progress.phase !== 'failed'
+        ? { ...current, progress: { ...current.progress, phase: 'failed' } }
+        : current);
+    });
+    return () => {
+      unsubscribe();
+      fileAwaitingSession.current = null;
+      cancel();
+    };
+  }, []);
 
   const openImportWizard = useCallback(() => {
     setImportWizardOpen(true);
   }, []);
 
   const closeImportWizard = useCallback(() => {
+    fileAwaitingSession.current = null;
+    fileRequest.current?.abort();
+    fileRequest.current = null;
     setImportWizardOpen(false);
   }, []);
 
   const setPendingImport = useCallback((nextValue) => {
-    setPendingImportState(nextValue);
-  }, []);
+    if ((useAuthStore.getState().user?.id || null) !== ownerId) return;
+    setPendingImportState(nextValue ? {
+      ...nextValue, ownerId,
+      createdAt: nextValue.createdAt || new Date().toISOString(),
+      uploadId: nextValue.uploadId || crypto.randomUUID(),
+    } : null);
+    if (!nextValue) {
+      persistedDraft.current = null;
+      void writeOwnedImportDraft(ownerId, null).catch(() => {
+        showToast('无法清除已保存的导入草稿，刷新后可能再次显示。', 'warning');
+      });
+    }
+  }, [ownerId, showToast]);
 
   useEffect(() => {
-    if (pendingImport) {
-      if (pendingImport.restoredFromDraft) {
-        return;
+    if (!authResolved) return undefined;
+    let active = true;
+    try {
+      if (sessionStorage.getItem(DRAFT_STORAGE_KEY)) {
+        sessionStorage.removeItem(DRAFT_STORAGE_KEY);
+        showToast('旧版导入草稿缺少账号信息，请重新选择文件。', 'warning');
       }
-      savePendingImportDraft(pendingImport);
-    } else {
-      clearPendingImportDraft();
-    }
-  }, [pendingImport]);
+    } catch { /* browser storage can be unavailable */ }
+    void readOwnedImportDraft(ownerId).then(restored => {
+      if (!active || !restored) return;
+      setPendingImportState(current => current?.ownerId === ownerId ? current : restored);
+    }).catch(() => {
+      if (active && globalThis.indexedDB) showToast('无法读取之前的导入草稿，可重新选择文件。', 'warning');
+    });
+    return () => {
+      active = false;
+    };
+  }, [authResolved, ownerId, showToast]);
+  useEffect(() => () => fileRequest.current?.abort(), [ownerId]);
 
   useEffect(() => {
-    if (!restoredDraftInfo.pendingImport || hasShownDraftRestoreToast) {
-      return;
-    }
-
-    setHasShownDraftRestoreToast(true);
-    showToast({
-      type: 'info',
-      title: '已恢复待确认导入',
-      message: '检测到本标签页还有未确认的文件导入预览，可以继续确认保存，或关闭预览后重新选择文件。',
-      source: 'import.pendingDraft',
-      actions: [
-        {
-          label: '重新选择文件',
-          onClick: () => {
-            setPendingImport(null);
-            openImportWizard();
-          },
-          variant: 'secondary',
-        },
-      ],
+    if (!pendingImport) return;
+    const progressOnly = pendingImport.restoredFromDraft || persistedDraft.current === pendingImport.data;
+    persistedDraft.current = pendingImport.data;
+    void writeOwnedImportDraft(ownerId, pendingImport, { progressOnly }).catch(() => {
+      if (storageFailure.current === pendingImport.createdAt || (useAuthStore.getState().user?.id || null) !== ownerId) return;
+      storageFailure.current = pendingImport.createdAt;
+      showToast('此导入预览仅在当前页面可用，刷新前请先完成保存。', 'warning');
     });
-  }, [hasShownDraftRestoreToast, openImportWizard, restoredDraftInfo.pendingImport, setPendingImport, showToast]);
+  }, [ownerId, pendingImport, showToast]);
 
   const getRecordGameUid = useCallback((record) => (
     record?.gameUid || record?.game_uid || null
@@ -191,6 +253,10 @@ export function useDataExportImport({
         currentGameUid,
         defaultFormat: formatId,
       });
+      if (normalizedOptions.dateFrom && normalizedOptions.dateTo && normalizedOptions.dateFrom > normalizedOptions.dateTo) {
+        showToast(locale === 'en-US' ? 'End date must be on or after the start date.' : '结束日期必须等于或晚于开始日期。', 'warning');
+        return false;
+      }
       const hasAnalysisSnapshot = Boolean(user) && ['ready', 'stale', 'empty'].includes(analysisAvailability);
       let exportHistory = history;
 
@@ -247,7 +313,7 @@ export function useDataExportImport({
       showToast(`导出失败：${error?.message || '导出模块加载失败'}`, 'error');
       return false;
     }
-  }, [analysisAccounts, analysisAvailability, currentGameUid, currentPoolId, history, pools, setSyncing, showToast, triggerFileDownload, user]);
+  }, [analysisAccounts, analysisAvailability, currentGameUid, currentPoolId, history, locale, pools, setSyncing, showToast, triggerFileDownload, user]);
 
   // 通用导出函数 - JSON
   const handleExportJSON = useCallback((scopeOrOptions) => {
@@ -284,14 +350,15 @@ export function useDataExportImport({
   }, [exportByFormat]);
 
   // 导入文件处理
-  const handleImportFile = useCallback((event) => {
-    const file = event.target.files[0];
-    if (!file) return;
+  const parseImportFile = useCallback((file) => {
+    fileRequest.current?.abort();
+    const request = new AbortController();
+    fileRequest.current = request;
+    const canPublish = () => !request.signal.aborted && (useAuthStore.getState().user?.id || null) === ownerId;
 
     const maxSize = 10 * 1024 * 1024;
     if (file.size > maxSize) {
       showToast("文件过大，最大支持 10MB", 'error');
-      event.target.value = '';
       return;
     }
 
@@ -314,10 +381,14 @@ export function useDataExportImport({
           // Name-based third-party files need the full public catalog as well.
           importPools = mergePoolCollections(catalog, pools);
         };
-        if (file.name.toLowerCase().endsWith('.xlsx')) await loadRescueDirectory();
+        const isExcel = file.name.toLowerCase().endsWith('.xlsx');
+        if (isExcel) await loadRescueDirectory();
         const importOptions = { fileName: file.name, existingPools: importPools, characters: characterCache.getAll() };
-        const importedData = await parseImportFileContent(e.target.result, importOptions);
+        const importedData = isExcel && typeof Worker === 'function'
+          ? await parseXlsxOffThread(e.target.result, importOptions, request.signal)
+          : await parseImportFileContent(e.target.result, importOptions);
         if (importedData?.code === 0 && Array.isArray(importedData.data?.list)) await loadRescueDirectory();
+        if (!canPublish()) return;
 
         const validation = validateAndNormalizeImportData(importedData, {
           existingPools: importPools,
@@ -338,7 +409,6 @@ export function useDataExportImport({
               errors: validation.errors,
             },
           });
-          event.target.value = '';
           return;
         }
 
@@ -366,6 +436,7 @@ export function useDataExportImport({
         });
 
       } catch (error) {
+        if (!canPublish()) return;
         showToast({
           type: 'error',
           title: '导入失败',
@@ -380,23 +451,45 @@ export function useDataExportImport({
           }
         });
       }
-      event.target.value = '';
     };
     if (file.name.toLowerCase().endsWith('.xlsx')) {
       reader.readAsArrayBuffer(file);
     } else {
       reader.readAsText(file);
     }
-  }, [closeImportWizard, pools, setPendingImport, showToast, user]);
+  }, [closeImportWizard, ownerId, pools, setPendingImport, showToast, user]);
+
+  const handleImportFile = useCallback(event => {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (!file) return;
+    if (!authResolved && !user) {
+      fileAwaitingSession.current = file;
+      showToast(locale === 'en-US' ? 'Checking your account before preparing the file preview.' : '正在确认登录状态，随后会打开文件预览。', 'info');
+      return;
+    }
+    fileAwaitingSession.current = null;
+    parseImportFile(file);
+  }, [authResolved, user, parseImportFile, showToast, locale]);
+
+  useEffect(() => {
+    if (!authResolved || !fileAwaitingSession.current) return;
+    const file = fileAwaitingSession.current;
+    fileAwaitingSession.current = null;
+    parseImportFile(file);
+  }, [authResolved, parseImportFile]);
 
   // 确认导入
   const confirmImport = useCallback(async (options = {}) => {
-    if (!pendingImport || importInFlight.current) return;
-    importInFlight.current = true;
+    const operation = new AbortController();
+    const isCurrentOwner = () => !operation.signal.aborted && (useAuthStore.getState().user?.id || null) === ownerId;
+    if (!pendingImport || !isCurrentOwner() || importInFlight.current) return;
+    importInFlight.current = operation;
     try {
 
     const { willSyncToCloud } = pendingImport;
-    const importedData = applyImportAccountOverride(pendingImport.data, options.accountOverride);
+    const accountOverride = pendingImport.accountOverride ?? normalizeImportAccountOverride(options.accountOverride);
+    const importedData = applyImportAccountOverride(pendingImport.data, accountOverride);
     const authoritativePools = [...(pools || []), ...(importedData.pools || []).filter(pool => !(pools || []).some(existing => existing.id === pool.id))];
     const availability = validateWorkbenchPoolOperations({
       entries: [...(importedData.history || []), ...(importedData.workbenchEntries || [])], pools: authoritativePools,
@@ -406,7 +499,7 @@ export function useDataExportImport({
       return;
     }
     const supplementCount = importedData.workbenchEntries?.length || 0;
-    if (importedData.accountServerMissing && !['1', '2', '3'].includes(importedData.accounts?.[0]?.serverId)) {
+    if (importedData.accountServerMissing && !ACCOUNT_SERVER_LABEL_OPTIONS.some(option => option.serverId === importedData.accounts?.[0]?.serverId)) {
       showToast('请先选择这份 Excel 对应的游戏区服，导入预览已保留。', 'warning');
       return;
     }
@@ -414,23 +507,14 @@ export function useDataExportImport({
       showToast('补录数据需要登录后由服务器校验保存，导入预览已保留。', 'warning');
       return;
     }
-    let savedHistory = history;
     let savedCount = 0;
-    const updateProgress = (phase, completed, total) => setPendingImportState(current => current
-      ? { ...current, data: importedData, progress: { phase, completed, total } } : current);
-    if (willSyncToCloud && user) {
-      setSyncing(true);
-      updateProgress('checking', 0, importedData.history.length);
-      try {
-        const saved = await loadAccountGachaData();
-        if (saved.meta?.truncated || saved.meta?.ownerId !== user.id) throw new Error('未能确认完整的账号已有记录');
-        savedHistory = saved.history;
-      } catch (error) {
-        updateProgress('failed', 0, importedData.history.length);
-        showToast(`读取已有记录失败：${error.message}。导入预览已保留，请重试。`, 'warning');
-        return;
-      }
-    }
+    let insertedCount = 0;
+    let existingCount = 0;
+    let conflictCount = 0;
+    const updateProgress = (phase, completed, total) => setPendingImportState(current => (
+      isCurrentOwner() && current?.createdAt === pendingImport.createdAt && current.ownerId === ownerId
+        ? { ...current, accountOverride, progress: { phase, completed, total } } : current
+    ));
 
     const newPools = [...(pools || [])];
     const existingPoolIds = new Set(newPools.map(pool => pool?.id).filter(Boolean));
@@ -443,18 +527,27 @@ export function useDataExportImport({
       }
     });
 
-    const addedHistory = filterImportedHistory(importedData.history, savedHistory, newPools);
-    const newHistory = [...history, ...filterImportedHistory(importedData.history, history, newPools)];
+    const cloudImport = willSyncToCloud && user;
+    const weakIdentityRank = row => {
+      const sequence = String(row.seqId ?? row.seq_id ?? '');
+      return !sequence || /^(endgacha:|xlsx:)/.test(sequence) ? (row.importFreeStatusKnown === false ? 2 : 1) : 0;
+    };
+    let localMerge = null;
+    if (!cloudImport) {
+      const { mergeImportedHistory } = await import('../../utils/importHistoryMerge.js');
+      if (!isCurrentOwner()) return;
+      localMerge = mergeImportedHistory(importedData.history, history, newPools);
+    }
+    const addedHistory = cloudImport
+      ? [...importedData.history].sort((left, right) => weakIdentityRank(left) - weakIdentityRank(right))
+      : localMerge.added;
+    const newHistory = localMerge?.history ?? importedData.history;
 
     const importedAccounts = buildImportedGameAccountMetadataEntries({
       accounts: importedData.accounts || [],
       historyRecords: importedData.history || [],
       importedAt: importedData.importedAt,
       importSource: importedData.sourceFormatId || 'file_import'
-    });
-
-    importedAccounts.forEach((account) => {
-      saveGameAccountMetadata(account);
     });
 
     const preferredImportedGameUid = resolvePreferredImportedGameUid(newHistory, importedAccounts);
@@ -479,8 +572,9 @@ export function useDataExportImport({
       sourceFormatLabel: importedData.sourceFormatLabel,
       data: importedData,
       addedPools: addedPools.length,
-      addedHistory: addedHistory.length,
-      duplicateHistory: Math.max((importedData.history?.length || 0) - addedHistory.length, 0),
+      addedHistory: localMerge?.added.length ?? insertedCount,
+      duplicateHistory: localMerge?.existingCount ?? existingCount,
+      conflictHistory: localMerge?.conflicts ?? conflictCount,
       poolCount: importedData.pools?.length || 0,
       syncedToCloud,
       completedAt,
@@ -489,19 +583,14 @@ export function useDataExportImport({
     });
 
     const applyImportedData = () => {
+      importedAccounts.forEach(account => saveGameAccountMetadata(account));
       applyCloudDataToStores(
-      { pools: newPools, history: newHistory },
-      {
-        setPools,
-        switchPool,
-        setHistory,
-        preferredPoolId: currentPoolId,
-        preferredGameUid: preferredImportedGameUid
+        { pools: newPools, history: newHistory },
+        { setPools, switchPool, setHistory, preferredPoolId: currentPoolId, preferredGameUid: preferredImportedGameUid }
+      );
+      if (preferredImportedGameUid) {
+        switchGameAccount(preferredImportedGameUid);
       }
-    );
-    if (preferredImportedGameUid) {
-      switchGameAccount(preferredImportedGameUid);
-    }
     };
 
     if (willSyncToCloud && user) {
@@ -509,32 +598,48 @@ export function useDataExportImport({
       updateProgress('saving', 0, addedHistory.length);
       try {
         for (const pool of addedPools) {
+          if (!isCurrentOwner()) return;
           // eslint-disable-next-line no-await-in-loop -- imported pools are synced sequentially so partial failures stay attributable
           const saved = await savePoolToCloud(pool);
           if (!saved) throw new Error(`卡池“${pool.name}”保存失败，请重试`);
         }
         const batchSize = 100;
         for (let i = 0; i < addedHistory.length; i += batchSize) {
+          if (!isCurrentOwner()) return;
           const batch = addedHistory.slice(i, i + batchSize);
           // eslint-disable-next-line no-await-in-loop -- imported history batches are intentionally serialized
-          const receipt = await saveHistoryToCloud(batch);
-          if (Number(receipt?.saved?.history) + Number(receipt?.skipped?.history) !== batch.length) {
+          const receipt = await saveHistoryToCloud(batch, {
+            fileImport: true, uploadId: pendingImport.uploadId, batchNo: i / batchSize, signal: operation.signal,
+          });
+          if (!isCurrentOwner()) return;
+          const inserted = Number(receipt?.saved?.history);
+          const existing = Number(receipt?.skipped?.history);
+          const conflicts = Number(receipt?.conflicts?.history || 0);
+          if (inserted + existing + conflicts !== batch.length) {
             throw new Error('服务器未确认这一批记录全部保存，请重试继续导入');
           }
-          savedCount += batch.length;
+          insertedCount += inserted;
+          existingCount += existing;
+          conflictCount += conflicts;
+          savedCount += inserted + existing;
+          if (conflicts > 0) throw new Error(`${conflicts} 条记录与云端内容冲突，已保留云端记录。`);
           updateProgress('saving', savedCount, addedHistory.length);
         }
+        if (!isCurrentOwner()) return;
         if (supplementCount) {
           if (['endfield_helper_summary_xlsx', 'lcx_wiki_json'].includes(importedData.sourceFormatId)) {
             const { importRescueSupplements } = await import('../../services/rescueImportService.js');
-            await importRescueSupplements(importedData);
+            if (!isCurrentOwner()) return;
+            await importRescueSupplements(importedData, { expectedOwnerId: ownerId, signal: operation.signal });
           } else {
             const { importWorkbenchEntries } = await import('../../services/workbenchTransferService.js');
-            await importWorkbenchEntries(importedData.workbenchEntries);
+            if (!isCurrentOwner()) return;
+            await importWorkbenchEntries(importedData.workbenchEntries, { expectedOwnerId: ownerId, signal: operation.signal });
           }
         }
 
-        applyImportedData();
+        if (!isCurrentOwner()) return;
+        importedAccounts.forEach(account => saveGameAccountMetadata(account));
         if (typeof refreshPersonalData === 'function' && user) {
           updateProgress('refreshing', savedCount, addedHistory.length);
           const refreshResult = await refreshPersonalData(user, {
@@ -543,6 +648,7 @@ export function useDataExportImport({
             preferredPoolId: currentPoolId,
             preferredGameUid: preferredImportedGameUid,
           });
+          if (!isCurrentOwner()) return;
           if (!refreshResult?.ok && !refreshResult?.stale) {
             throw refreshResult?.error || new Error('导入成功，但云端数据校验失败');
           }
@@ -552,12 +658,12 @@ export function useDataExportImport({
         }
 
         setPendingImport(null);
-        const duplicateHistory = Math.max((importedData.history?.length || 0) - addedHistory.length, 0);
+        const duplicateHistory = existingCount;
         const completedAt = new Date().toISOString();
         showToast({
           type: 'success',
           title: '导入成功',
-          message: `导入完成：新增 ${addedHistory.length} 条记录，跳过 ${duplicateHistory} 条重复记录${supplementCount ? `，${supplementCount} 条补录已校验保存` : ''}，已同步到云端。`,
+          message: `导入完成：新增 ${insertedCount} 条记录，已存在 ${duplicateHistory} 条${supplementCount ? `，${supplementCount} 条补录已校验保存` : ''}，已同步到云端。`,
           source: 'import.confirm',
           actions: [viewImportedDataAction]
         });
@@ -568,19 +674,21 @@ export function useDataExportImport({
           completedAt,
         }), { locale }));
       } catch (syncError) {
+        if (!isCurrentOwner()) return;
         updateProgress('failed', savedCount, addedHistory.length);
         const completedAt = new Date().toISOString();
         showToast({
           type: 'warning',
           title: '部分成功',
-          message: `服务器已确认 ${savedCount}/${addedHistory.length} 条待保存明细。${syncError.message}。导入预览已保留，重试会核对服务端记录并继续。`,
+          message: `已新增 ${insertedCount} 条，已存在 ${existingCount} 条，共确认 ${savedCount}/${addedHistory.length} 条。${syncError.message}。导入预览已保留。`,
           source: 'import.cloudSync',
           diagnostic: {
             phase: 'file_import_cloud_sync',
             sourceFormatId: importedData.sourceFormatId,
             addedPools: addedPools.length,
             addedHistory: addedHistory.length,
-            duplicateHistory: Math.max((importedData.history?.length || 0) - addedHistory.length, 0),
+            duplicateHistory: existingCount,
+            conflictHistory: conflictCount,
             error: syncError
           },
           actions: [viewImportedDataAction]
@@ -593,18 +701,16 @@ export function useDataExportImport({
           completedAt,
           error: syncError,
         }), { locale }));
-      } finally {
-        setSyncing(false);
       }
     } else {
       applyImportedData();
       setPendingImport(null);
-      const duplicateHistory = Math.max((importedData.history?.length || 0) - addedHistory.length, 0);
+      const { existingCount: duplicateHistory, conflicts } = localMerge;
       const completedAt = new Date().toISOString();
       showToast({
-        type: 'success',
-        title: '导入成功',
-        message: `导入完成：新增 ${addedHistory.length} 条记录，跳过 ${duplicateHistory} 条重复记录。`,
+        type: conflicts ? 'warning' : 'success',
+        title: conflicts ? '导入存在冲突' : '导入成功',
+        message: `新增 ${addedHistory.length} 条记录，已存在 ${duplicateHistory} 条${conflicts ? `，冲突 ${conflicts} 条，已保留原记录` : ''}。`,
         source: 'import.confirm',
         actions: [viewImportedDataAction]
       });
@@ -615,11 +721,19 @@ export function useDataExportImport({
         completedAt,
       }), { locale }));
     }
+    } catch (error) {
+      if (isCurrentOwner()) showToast({
+        type: 'error',
+        title: locale === 'en-US' ? 'Import failed' : '导入失败',
+        message: locale === 'en-US' ? 'Your preview is still available. Retry the import.' : '导入预览已保留，可以重试。',
+        source: 'import.confirm',
+        diagnostic: { phase: 'file_import_confirm', error },
+      });
     } finally {
-      importInFlight.current = false;
-      setSyncing(false);
+      if (importInFlight.current === operation) importInFlight.current = null;
+      if (isCurrentOwner()) setSyncing(false);
     }
-  }, [addDurableNotification, pendingImport, pools, history, currentPoolId, locale, refreshPersonalData, resolvePreferredImportedGameUid, savePoolToCloud, saveHistoryToCloud, setHistory, setPendingImport, setPools, setSyncing, showToast, switchGameAccount, switchPool, user]);
+  }, [addDurableNotification, pendingImport, ownerId, pools, history, currentPoolId, locale, refreshPersonalData, resolvePreferredImportedGameUid, savePoolToCloud, saveHistoryToCloud, setHistory, setPendingImport, setPools, setSyncing, showToast, switchGameAccount, switchPool, user]);
 
   return {
     pendingImport,

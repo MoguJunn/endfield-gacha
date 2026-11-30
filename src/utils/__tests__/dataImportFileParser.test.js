@@ -92,6 +92,22 @@ function importOptions() {
 }
 
 describe('data import Excel parser', () => {
+  it.each([[false, 46245.5], [true, 44783.5]])('keeps the same date and both identical rows across sheets for date1904=%s', async (date1904, serial) => {
+    const sheet = strToU8(sheetXml([
+      ['卡池 ID', '名称', '星级', '时间'],
+      ['special_1_4_2', '梨诺', 6, serial],
+    ]));
+    const content = zipSync({
+      'xl/workbook.xml': strToU8(`<workbook><workbookPr date1904="${Number(date1904)}"/></workbook>`),
+      'xl/worksheets/sheet1.xml': sheet,
+      'xl/worksheets/sheet2.xml': sheet,
+    });
+    const parsed = await parseImportFileContent(content, { fileName: 'Endfield_Gacha_Test(1000000001).xlsx' });
+    expect(parsed.history.map(record => record.timestamp)).toEqual(['2026-08-11T04:00:00.000Z', '2026-08-11T04:00:00.000Z']);
+    expect(new Set(parsed.history.map(record => record.seq_id)).size).toBe(2);
+    expect(parsed.pools).toMatchObject([{ id: 'special_1_4_2', type: 'limited' }]);
+  });
+
   it('parses the helper summary layout when the public catalog contains the morning-star pool', async () => {
     const file = workbook(sheetXml(summaryRows));
     const parsed = await parseImportFileContent(file.content, {

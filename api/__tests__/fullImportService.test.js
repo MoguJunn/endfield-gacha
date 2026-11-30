@@ -67,6 +67,18 @@ beforeEach(() => {
   });
 });
 
+it('saves a legacy source ID through the current scoped writer when the old unique key is absent', async () => {
+  vi.resetModules();
+  const upsert = vi.fn().mockResolvedValue({ error: { code: '42P10' } });
+  const rpc = vi.fn().mockResolvedValue({ data: { inserted: 1, existing: 0, conflicts: 0 }, error: null });
+  mockSupabaseClient = { from: () => ({ upsert }), rpc };
+  const { initSupabaseAdmin, saveHistoryToServer } = await import('../../backend/fullImportService.js');
+  initSupabaseAdmin('https://example.supabase.co', 'fixture');
+  const row = { record_id: 'legacy', pool_id: 'special_fixture' };
+  expect(await saveHistoryToServer([row], 'fixture-owner')).toMatchObject({ success: true, saved: 1 });
+  expect(rpc).toHaveBeenCalledWith('save_file_history_rows', { p_user_id: 'fixture-owner', p_rows: [{ ...row, user_id: 'fixture-owner' }], p_upload_id: null, p_batch_no: null });
+});
+
 describe('savePoolsToServer reconstruction promotion', () => {
   it('promotes trusted official IDs before the canonical pool lookup regardless of prefix', async () => {
     vi.resetModules();

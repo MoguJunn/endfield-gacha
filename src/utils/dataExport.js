@@ -210,6 +210,7 @@ function serializeInternalJsonHistoryRecord(record) {
     id: getHistoryId(record),
     rarity: record?.rarity,
     isStandard: normalizeIsStandard(record),
+    targetStatusExplicit: record?.targetStatusExplicit === true || record?.target_status_explicit === true,
     specialType: normalizeSpecialType(record),
     timestamp: record?.timestamp,
     poolId: getHistoryPoolId(record),
@@ -221,6 +222,7 @@ function serializeInternalJsonHistoryRecord(record) {
     pity: record?.pity,
     isNew: normalizeIsNew(record),
     isFree: normalizeIsFree(record),
+    importFreeStatusKnown: (record?.importFreeStatusKnown ?? record?.import_free_status_known) === false ? false : undefined,
     isInfoBook: record?.isInfoBook === true || record?.is_info_book === true,
     gameUid: getHistoryGameUid(record),
     nickName: record?.nickName || record?.nick_name,
@@ -586,6 +588,9 @@ export function buildExportPayload({
   workbenchEntries = []
 }) {
   const resolvedOptions = normalizeExportOptions(options, { currentGameUid });
+  if (resolvedOptions.dateFrom && resolvedOptions.dateTo && resolvedOptions.dateFrom > resolvedOptions.dateTo) {
+    throw new RangeError('结束日期必须等于或晚于开始日期。');
+  }
   const poolLookup = buildPoolLookup(pools);
   const accountLookup = buildAccountLookup([...(history || []), ...workbenchEntries.map(row => ({ ...row, ...row.scope }))]);
   const allowedPoolIds = resolvePoolFilterIds(resolvedOptions, pools, currentPoolId);

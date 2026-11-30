@@ -2,6 +2,7 @@ import { createElement, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, CalendarRange, CheckCircle, Database, Download, ExternalLink, FileJson, Filter, RotateCcw, X } from 'lucide-react';
 import { useI18n } from '../../i18n/index.js';
+import useModalDialog from '../../hooks/useModalDialog.js';
 import { localizePoolName } from '../../utils/gameDataI18n.js';
 import {
   getGameAccountSelectionValue,
@@ -100,9 +101,12 @@ export default function DataExportOptionsModal({
   onExportEndgachaKwerTopPlainJSON,
   onExportEndgachaKwerTopPlainTXT
 }) {
-  const { t } = useI18n();
+  const { t, isEnglish } = useI18n();
   const [completedActionId, setCompletedActionId] = useState(null);
   const [exportingActionId, setExportingActionId] = useState(null);
+  const dialogRef = useModalDialog(isOpen);
+  const invalidDates = Boolean(exportOptions.dateFrom && exportOptions.dateTo && exportOptions.dateFrom > exportOptions.dateTo);
+  canExport = canExport && !invalidDates;
 
   if (!isOpen) {
     return null;
@@ -187,19 +191,24 @@ export default function DataExportOptionsModal({
     ));
     return formatAccountLabel(currentAccount) || currentAccountValue || t('records.export.accountScopeCurrent');
   };
+  const selectedPool = poolOptions.find(pool => pool.id === exportOptions.poolId);
+  const poolSummary = exportOptions.poolFilter === 'all'
+    ? t('records.export.poolScopeAll')
+    : exportOptions.poolFilter === 'specific'
+      ? localizePoolName(selectedPool, { locale }) || selectedPool?.name || t('records.export.poolPlaceholder')
+      : currentPoolName;
 
   const modal = (
-    <div
-      className="app-modal-backdrop fixed inset-0 z-[95] bg-slate-950/70 backdrop-blur-md"
-      onClick={onClose}
+    <dialog ref={dialogRef}
+      className="app-modal-backdrop fixed inset-0 m-0 h-full max-h-none w-full max-w-none bg-slate-950/70 backdrop-blur-md [&:not([open])]:hidden"
+      aria-label={t('records.export.configTitle')}
+      onClick={event => { if (event.target === event.currentTarget) onClose(); }}
+      onCancel={event => { event.preventDefault(); onClose(); }}
     >
       <div
         className="app-modal-panel w-full max-w-3xl border border-zinc-200 bg-white shadow-2xl dark:border-zinc-800 dark:bg-[#101012]"
         style={{ clipPath: 'polygon(0 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 18px 100%, 0 calc(100% - 18px))' }}
         onClick={(event) => event.stopPropagation()}
-        role="dialog"
-        aria-modal="true"
-        aria-label={t('records.export.configTitle')}
       >
         <div className="absolute left-0 top-0 h-1 w-full bg-yellow-500" />
         <div className="app-modal-header flex items-center justify-between gap-3 border-b border-zinc-200 bg-slate-50 p-3 dark:border-zinc-800 dark:bg-zinc-950 sm:px-6 sm:py-4">
@@ -241,6 +250,7 @@ export default function DataExportOptionsModal({
               {t('records.export.poolScope')}
             </label>
             <select
+              aria-label={t('records.export.poolScope')}
               value={exportOptions.poolFilter}
               onChange={(event) => updateOptionAndClearCompletion('poolFilter', event.target.value)}
               className="w-full border border-zinc-200 bg-white px-3 py-2.5 text-sm text-slate-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200"
@@ -251,6 +261,7 @@ export default function DataExportOptionsModal({
             </select>
             {exportOptions.poolFilter === 'specific' && (
               <select
+                aria-label={t('records.export.poolPlaceholder')}
                 value={exportOptions.poolId}
                 onChange={(event) => updateOptionAndClearCompletion('poolId', event.target.value)}
                 className="w-full border border-zinc-200 bg-white px-3 py-2.5 text-sm text-slate-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200"
@@ -270,6 +281,7 @@ export default function DataExportOptionsModal({
               {t('records.export.accountScope')}
             </label>
             <select
+              aria-label={t('records.export.accountScope')}
               value={exportOptions.accountFilter}
               onChange={(event) => updateAccountFilter(event.target.value)}
               className="w-full border border-zinc-200 bg-white px-3 py-2.5 text-sm text-slate-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200"
@@ -280,6 +292,7 @@ export default function DataExportOptionsModal({
             </select>
             {exportOptions.accountFilter === 'specific' && (
               <select
+                aria-label={t('records.export.accountPlaceholder')}
                 value={exportOptions.gameUid}
                 onChange={(event) => updateOptionAndClearCompletion('gameUid', event.target.value)}
                 className="w-full border border-zinc-200 bg-white px-3 py-2.5 text-sm text-slate-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200"
@@ -305,22 +318,28 @@ export default function DataExportOptionsModal({
             <div className="grid gap-3 sm:grid-cols-2">
               <input
                 type="date"
+                aria-label={isEnglish ? 'Start date' : '开始日期'}
+                aria-invalid={invalidDates}
                 value={exportOptions.dateFrom}
                 onChange={(event) => updateOptionAndClearCompletion('dateFrom', event.target.value)}
                 className="min-w-0 border border-zinc-200 bg-white px-3 py-2.5 text-sm text-slate-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200"
               />
               <input
                 type="date"
+                aria-label={isEnglish ? 'End date' : '结束日期'}
+                aria-invalid={invalidDates}
                 value={exportOptions.dateTo}
                 onChange={(event) => updateOptionAndClearCompletion('dateTo', event.target.value)}
                 className="min-w-0 border border-zinc-200 bg-white px-3 py-2.5 text-sm text-slate-700 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-200"
               />
             </div>
+            {invalidDates && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{isEnglish ? 'End date must be on or after the start date.' : '结束日期必须等于或晚于开始日期。'}</p>}
           </div>
 
           <div className="border border-zinc-200 bg-slate-50 px-3 py-2 text-[11px] leading-5 text-slate-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-500 md:col-span-2">
-            <div>{t('records.export.summaryPool', { value: currentPoolName })}</div>
+            <div>{isEnglish ? 'Export banners' : '将导出的卡池'} · {poolSummary}</div>
             <div>{t('records.export.summaryAccount', { value: getAccountSummaryValue() })}</div>
+            <div>{t('records.export.dateRange')} · {exportOptions.dateFrom || '—'} → {exportOptions.dateTo || '—'}</div>
             <div>{t('records.export.csvNote')}</div>
           </div>
         </div>
@@ -408,7 +427,7 @@ export default function DataExportOptionsModal({
           </div>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 
   if (typeof document !== 'undefined' && document.body) {

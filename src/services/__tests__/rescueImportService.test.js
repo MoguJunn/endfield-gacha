@@ -15,11 +15,12 @@ describe('rescue supplement saving', () => {
     loadWorkbenchContext.mockResolvedValue({ history: [], entries: [] });
     validateWorkbenchWorkspace.mockResolvedValue({ preview: { canCommit: true }, validationToken: 'b-checked' });
     commitWorkbenchEntries.mockResolvedValue({ operationCount: 1 });
-    expect(await importRescueSupplements(imported)).toEqual({ saved: 1, skipped: 0 });
-    expect(loadWorkbenchContext).toHaveBeenCalledWith({ gameUid: '123', serverScope: 'bilibili' });
+    const requestOptions = { expectedOwnerId: 'site-user' };
+    expect(await importRescueSupplements(imported, requestOptions)).toEqual({ saved: 1, skipped: 0 });
+    expect(loadWorkbenchContext).toHaveBeenCalledWith({ gameUid: '123', serverScope: 'bilibili' }, requestOptions);
     expect(commitWorkbenchEntries).toHaveBeenCalledWith(expect.objectContaining({
       scope: { gameUid: '123', serverScope: 'bilibili' }, validationToken: 'b-checked',
-    }));
+    }), requestOptions);
     loadWorkbenchContext.mockResolvedValue({ history: [], entries: [incoming] });
     expect(await importRescueSupplements(imported)).toEqual({ saved: 0, skipped: 1 });
     expect(commitWorkbenchEntries).toHaveBeenCalledTimes(1);
@@ -94,8 +95,8 @@ describe('rescue supplement saving', () => {
     validateWorkbenchWorkspace.mockResolvedValue({ preview: { canCommit: true }, validationToken: 'checked' });
     commitWorkbenchEntries.mockResolvedValue({ operationCount: 1 });
     await importRescueSupplements(data([entry([acquisition('a')])]));
-    expect(loadWorkbenchContext).toHaveBeenCalledWith({ gameUid: '123', serverScope: '1' });
-    expect(commitWorkbenchEntries).toHaveBeenCalledWith(expect.objectContaining({ mode: 'pool-workspace', validationToken: 'checked', historyChanges: [] }));
+    expect(loadWorkbenchContext).toHaveBeenCalledWith({ gameUid: '123', serverScope: '1' }, undefined);
+    expect(commitWorkbenchEntries).toHaveBeenCalledWith(expect.objectContaining({ mode: 'pool-workspace', validationToken: 'checked', historyChanges: [] }), undefined);
     validateWorkbenchWorkspace.mockResolvedValue({ preview: { canCommit: false, issues: [{ message: '冲突' }] } });
     await expect(importRescueSupplements(data([entry([acquisition('a')])]))).rejects.toThrow('冲突');
     expect(commitWorkbenchEntries).toHaveBeenCalledTimes(1);

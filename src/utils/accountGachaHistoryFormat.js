@@ -15,6 +15,8 @@ export function formatAccountGachaHistoryRows(
     id: row.record_id,
     rarity: row.rarity,
     isStandard: row.is_standard,
+    ...(row.target_status_explicit !== undefined ? { targetStatusExplicit: row.target_status_explicit } : {}),
+    ...(row.import_free_status_known === false ? { importFreeStatusKnown: false } : {}),
     specialType: row.special_type,
     timestamp: row.timestamp,
     poolId: resolveAliasValue(poolAliasMap, row.pool_id),

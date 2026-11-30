@@ -317,8 +317,8 @@ assert.equal(endgachaPlainTxtValidation.normalizedData.accountInfoMissing, true,
 assert.equal(endgachaPlainTxtValidation.normalizedData.history.find(record => record.name === '宏愿')?.rarity, 6, 'endgacha TXT raw rarity=5 应映射为 6★');
 assert.equal(endgachaPlainTxtValidation.normalizedData.pools.find(pool => pool.name === '熔铸申领')?.id, 'weponbox_1_0_1', 'endgacha TXT 应按已知卡池名映射官方 poolId');
 
-assert.equal(getHistoryImportDedupKey({ seqId: '9001' }), 'seq:9001', '无账号记录应保持旧 seq 去重键');
-assert.equal(getHistoryImportDedupKey({ seqId: '9001', gameUid: 'role-001' }), 'uid:role-001:seq:9001', '有账号记录应使用账号隔离 seq 去重键');
+assert.equal(getHistoryImportDedupKey({ seqId: '9001' }), getHistoryImportDedupKey({ seq_id: '9001' }), '无账号记录也应兼容两种字段名');
+assert.notEqual(getHistoryImportDedupKey({ seqId: '9001' }), getHistoryImportDedupKey({ seqId: '9001', gameUid: 'role-001' }), '有账号记录应使用账号隔离 seq 去重键');
 
 const exportPayload = buildExportPayload({
   history: [

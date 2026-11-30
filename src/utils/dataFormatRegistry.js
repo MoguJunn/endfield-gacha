@@ -353,6 +353,7 @@ function normalizeEndgachaKwerTopPayload(data, options = {}) {
   const account = normalizeEndgachaAccountInfo(info);
   const pools = new Map();
   const history = [];
+  const occurrences = new Map();
   const sortedBatches = Object.entries(batchMap)
     .filter(([, batch]) => looksLikeEndgachaBatch(batch))
     .sort(([left], [right]) => Number(left) - Number(right));
@@ -378,6 +379,12 @@ function normalizeEndgachaKwerTopPayload(data, options = {}) {
       }
 
       const sourceSeqId = normalizeEndgachaEntrySeqId(batch, itemIndex, batch.c.length);
+      const itemKey = JSON.stringify([normalizedEntry.name, normalizedEntry.rarity,
+        normalizedEntry.importFreeStatusKnown ? normalizedEntry.isFree : null]);
+      const occurrenceKey = JSON.stringify([poolId, timestamp, itemKey]);
+      const occurrence = (occurrences.get(occurrenceKey) || 0) + 1;
+      occurrences.set(occurrenceKey, occurrence);
+      const seqId = sourceSeqId || `endgacha:${timestamp}:${itemKey}:${occurrence}`;
 
       const recordId = [
         'endgacha',
@@ -399,8 +406,8 @@ function normalizeEndgachaKwerTopPayload(data, options = {}) {
         timestamp,
         batchId: `endgacha:${timestampKey}`,
         batch_id: `endgacha:${timestampKey}`,
-        seqId: sourceSeqId || recordId,
-        seq_id: sourceSeqId || recordId,
+        seqId,
+        seq_id: seqId,
         isNew: normalizedEntry.isNew,
         is_new: normalizedEntry.isNew,
         isFree: normalizedEntry.isFree,

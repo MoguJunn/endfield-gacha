@@ -87,6 +87,7 @@ describe('useDataExportImport export', () => {
     loadAccountGachaData.mockResolvedValue({ history: [], meta: { ownerId: 'user-1', truncated: false } });
     window.localStorage.clear();
     window.sessionStorage.clear();
+    useAuthStore.setState({ user: null, authResolved: true });
     Object.defineProperty(URL, 'createObjectURL', {
       configurable: true,
       writable: true,
@@ -108,6 +109,22 @@ describe('useDataExportImport export', () => {
       currentGameUid: 'game-1::server:1',
     });
     usePersonalAnalysisStore.setState(createPersonalAnalysisInitialState());
+  });
+
+  it('binds a file selected during initial session resolution to the restored owner', async () => {
+    useAuthStore.setState({ user: null, authResolved: false });
+    const cloudSync = createCloudSync();
+    const showToast = vi.fn();
+    const { result } = renderHook(() => useDataExportImport({ showToast, cloudSync }));
+    const data = { formatId: 'internal_json_v3', schemaVersion: '3.0', pools: [{ id: 'test_p', name: '样本', type: 'standard' }],
+      history: [{ id: 'one', poolId: 'test_p', rarity: 4, name: '四星', timestamp: '2026-02-01T00:00:00Z' }] };
+    const target = { files: [new File([JSON.stringify(data)], 'backup.json')], value: 'backup.json' };
+    act(() => result.current.handleImportFile({ target }));
+    expect(result.current.pendingImport).toBeNull();
+    act(() => useAuthStore.getState().login({ id: 'restored-owner' }, 'user'));
+    await waitFor(() => expect(result.current.pendingImport?.ownerId).toBe('restored-owner'));
+    expect(result.current.pendingImport.data.history).toHaveLength(1);
+    expect(cloudSync.saveHistoryToCloud).not.toHaveBeenCalled();
   });
 
   it.each([{ personalPools: [] }, { personalPools: [{ id: 'special_existing', name: '已有卡池', type: 'limited' }] }])(
@@ -197,10 +214,56 @@ describe('useDataExportImport export', () => {
       data: { pools: [], history: [{ id: 'preview-1', gameUid: 'game-1' }] } };
     act(() => { result.current.setPendingImport(pending); });
     act(() => { useAuthStore.setState({ user: null }); });
-    expect(result.current.pendingImport).toBe(pending);
+    expect(result.current.pendingImport).toBeNull();
     act(() => { useAuthStore.setState({ user: { id: 'user-1' } }); });
-    expect(result.current.pendingImport).toBe(pending);
+    expect(result.current.pendingImport).toMatchObject({ ...pending, ownerId: 'user-1' });
     expect(cloudSync.saveHistoryToCloud).not.toHaveBeenCalled();
+  });
+
+  it('reports inserted, existing and conflicting guest rows in both notifications', async () => {
+    const common = { poolId: 'pool-1', gameUid: 'fixture', serverId: '1', rarity: 4, timestamp: '2026-01-01T00:00:00Z', name: '样本' };
+    const saved = ['1', '2'].map(seqId => ({ ...common, id: seqId, seqId }));
+    useHistoryStore.setState({ history: saved });
+    const showToast = vi.fn();
+    const addDurableNotification = vi.fn();
+    const cloudSync = createCloudSync();
+    const { result } = renderHook(() => useDataExportImport({ showToast, addDurableNotification, cloudSync }));
+    const history = [saved[0], { ...saved[1], rarity: 5 }, { ...common, id: '3', seqId: '3' }];
+    act(() => result.current.setPendingImport({ data: { pools: [], history }, willSyncToCloud: false }));
+    await act(() => result.current.confirmImport());
+    expect(useHistoryStore.getState().history).toEqual(expect.arrayContaining([saved[0], saved[1], history[2]]));
+    expect(useHistoryStore.getState().history).toHaveLength(3);
+    expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'warning', message: expect.stringContaining('已存在 1 条，冲突 1 条') }));
+    const notification = addDurableNotification.mock.calls[0][0];
+    expect(notification).toMatchObject({ type: 'warning', message: expect.stringContaining('冲突 1 条') });
+    expect(JSON.parse(notification.diagnosticText)).toMatchObject({ addedHistory: 1, duplicateHistory: 1, conflictHistory: 1, syncStatus: 'local' });
+    expect(cloudSync.saveHistoryToCloud).not.toHaveBeenCalled();
+  });
+
+  it('cancels an in-flight history save when the owner switches and leaves its draft resumable', async () => {
+    useAuthStore.setState({ user: { id: 'user-1' }, syncing: false });
+    const cloudSync = createCloudSync();
+    let completeSave;
+    cloudSync.saveHistoryToCloud.mockReturnValueOnce(new Promise(resolve => { completeSave = resolve; }));
+    const showToast = vi.fn();
+    const { result } = renderHook(() => useDataExportImport({ showToast, cloudSync }));
+    act(() => result.current.setPendingImport({ willSyncToCloud: true,
+      data: { pools: [], history: [{ id: 'preview-1', poolId: 'pool-1', gameUid: 'game-1' }] } }));
+    let confirming;
+    act(() => { confirming = result.current.confirmImport(); });
+    await waitFor(() => expect(cloudSync.saveHistoryToCloud).toHaveBeenCalledTimes(1));
+    const [, { signal }] = cloudSync.saveHistoryToCloud.mock.calls[0];
+    act(() => useAuthStore.setState({ user: { id: 'user-2' } }));
+    expect(signal.aborted).toBe(true);
+    expect(result.current.pendingImport).toBeNull();
+    expect(useAuthStore.getState().syncing).toBe(false);
+    act(() => useAuthStore.setState({ user: { id: 'user-1' } }));
+    await act(async () => {
+      completeSave({ saved: { history: 1 }, skipped: { history: 0 } });
+      await confirming;
+    });
+    expect(cloudSync.refreshPersonalData).not.toHaveBeenCalled();
+    expect(result.current.pendingImport).toMatchObject({ ownerId: 'user-1', progress: { phase: 'failed', completed: 0 } });
   });
 
   it('loads paged analysis history on click without exporting or replacing the partial store', async () => {
@@ -285,7 +348,7 @@ describe('useDataExportImport export', () => {
       [field]: [{ id: 'future-record', poolId: 'pool-1', gameUid: 'game-1' }] } };
     act(() => result.current.setPendingImport(pending));
     await act(async () => result.current.confirmImport());
-    expect(result.current.pendingImport).toEqual(pending);
+    expect(result.current.pendingImport).toMatchObject({ ...pending, ownerId: 'user-1' });
     expect(showToast).toHaveBeenCalledWith(expect.stringContaining('尚未开放'), 'warning');
     expect(setHistory).not.toHaveBeenCalled(); expect(setPools).not.toHaveBeenCalled();
     expect(cloudSync.saveHistoryToCloud).not.toHaveBeenCalled(); expect(importWorkbenchEntries).not.toHaveBeenCalled();
@@ -300,7 +363,7 @@ describe('useDataExportImport export', () => {
     const supplements = [{ entryId: 'supplement', gameUid: 'game-1', serverScope: '1' }];
     act(() => result.current.setPendingImport({ willSyncToCloud: true, data: { pools: [], history: [], workbenchEntries: supplements } }));
     await act(async () => { await result.current.confirmImport(); });
-    expect(importWorkbenchEntries).toHaveBeenCalledWith(supplements);
+    expect(importWorkbenchEntries).toHaveBeenCalledWith(supplements, expect.objectContaining({ expectedOwnerId: 'user-1' }));
     expect(cloudSync.saveHistoryToCloud).not.toHaveBeenCalled();
     expect(cloudSync.refreshPersonalData).toHaveBeenCalled();
     expect(result.current.pendingImport).toBeNull();
@@ -320,19 +383,23 @@ describe('useDataExportImport export', () => {
     expect(showToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'warning', message: expect.stringContaining('导入预览已保留') }));
   });
 
-  it('checks all saved wiki history when the store only holds a partial snapshot and preserves existing official records', async () => {
+  it('uses the scoped write receipt to preserve existing official records when the store holds a partial snapshot', async () => {
     useAuthStore.setState({ user: { id: 'user-1' }, setSyncing: vi.fn() });
     useHistoryStore.setState({ history: [], setHistory: vi.fn() });
     loadAccountGachaData.mockResolvedValue({ meta: { ownerId: 'user-1' }, history: [{ game_uid: '123', server_scope: '1', pool_id: 'pool-1', seq_id: '11' }] });
     const cloudSync = createCloudSync(); cloudSync.refreshPersonalData.mockResolvedValue({ ok: true });
+    cloudSync.saveHistoryToCloud.mockResolvedValue({ saved: { history: 0 }, skipped: { history: 1 } });
     const { result } = renderHook(() => useDataExportImport({ showToast: vi.fn(), cloudSync }));
     act(() => result.current.setPendingImport({ willSyncToCloud: true, data: { sourceFormatId: 'lcx_wiki_json', pools: [],
       accounts: [{ gameUid: '123', nickName: '测试', serverId: '1' }],
       history: [{ gameUid: '123', serverScope: '1', poolId: 'pool-1', seqId: '11', name: '角色' }],
       workbenchEntries: [{ entryId: 'unknowns', gameUid: '123', serverScope: '1' }] } }));
     await act(async () => result.current.confirmImport());
-    expect(loadAccountGachaData).toHaveBeenCalled();
-    expect(cloudSync.saveHistoryToCloud).not.toHaveBeenCalled();
+    expect(loadAccountGachaData).not.toHaveBeenCalled();
+    expect(cloudSync.saveHistoryToCloud).toHaveBeenCalledWith(
+      [expect.objectContaining({ gameUid: '123', poolId: 'pool-1', seqId: '11' })],
+      expect.objectContaining({ fileImport: true, batchNo: 0 })
+    );
     expect(importRescueSupplements).toHaveBeenCalled();
     expect(result.current.pendingImport).toBeNull();
   });
@@ -361,25 +428,25 @@ describe('useDataExportImport export', () => {
     cloudSync.saveHistoryToCloud.mockClear();
     await act(async () => result.current.confirmImport());
     const resumed = cloudSync.saveHistoryToCloud.mock.calls.flatMap(([batch]) => batch);
-    expect(resumed).toHaveLength(1764);
-    expect(resumed[0].seqId).toBe('401');
+    expect(resumed).toHaveLength(2164);
+    expect(resumed[0].seqId).toBe('1');
+    expect(cloudSync.saveHistoryToCloud.mock.calls[0][1]).toEqual(expect.objectContaining({ batchNo: 0 }));
+    expect(loadAccountGachaData).not.toHaveBeenCalled();
     expect(result.current.pendingImport).toBeNull();
     expect(cloudSync.refreshPersonalData).toHaveBeenCalledTimes(1);
   });
 
-  it.each([
-    { meta: { ownerId: 'someone-else' }, history: [] },
-    { meta: { ownerId: 'user-1', truncated: true }, history: [] },
-  ])('keeps the preview if existing cloud history cannot be trusted: %j', async saved => {
+  it.each(['登录账号已变化', '导入批次内容已变化'])('keeps the preview when the server rejects the batch: %s', async message => {
     useAuthStore.setState({ user: { id: 'user-1' }, setSyncing: vi.fn() });
     useHistoryStore.setState({ history: [], setHistory: vi.fn() });
-    loadAccountGachaData.mockResolvedValue(saved);
     const cloudSync = createCloudSync();
+    cloudSync.saveHistoryToCloud.mockRejectedValue(new Error(message));
     const { result } = renderHook(() => useDataExportImport({ showToast: vi.fn(), cloudSync }));
     act(() => result.current.setPendingImport({ willSyncToCloud: true, data: { pools: [], history: [{ id: 'r' }] } }));
     await act(async () => result.current.confirmImport());
     expect(result.current.pendingImport.progress.phase).toBe('failed');
-    expect(cloudSync.saveHistoryToCloud).not.toHaveBeenCalled();
+    expect(cloudSync.saveHistoryToCloud).toHaveBeenCalledTimes(1);
+    expect(cloudSync.refreshPersonalData).not.toHaveBeenCalled();
   });
 
   it('falls back to current history when a logged-in legacy session has no analysis snapshot', async () => {

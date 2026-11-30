@@ -5,7 +5,6 @@ import { resolveAliasValue, resolveCharacterAliasMap, resolvePoolAliasMap } from
 import {
   serializeHistoryForUpsert,
   serializePoolForUpsert,
-  upsertHistoryRowsWithOptionalColumnFallback,
 } from '../../../src/utils/cloudDataWriteRows.js';
 import {
   buildGameAccountKey,
@@ -37,6 +36,8 @@ const HISTORY_READ_COLUMNS = [
   'pool_version',
   'rarity',
   'is_standard',
+  'target_status_explicit',
+  'import_free_status_known',
   'special_type',
   'item_name',
   'timestamp',
@@ -59,7 +60,6 @@ const HISTORY_READ_COLUMNS = [
 const MAX_WRITE_POOLS = 200;
 const MAX_WRITE_HISTORY = 1000;
 const MAX_DELETE_IDS = 1000;
-const MAX_SERVER_LABEL_WRITE_IDS = 100;
 const TRANSIENT_ANALYSIS_CACHE_TTL_MS = 10 * 60 * 1000;
 const TRANSIENT_ANALYSIS_CACHE_MAX_ENTRIES = 3;
 const transientAnalysisCache = new Map();
@@ -1267,184 +1267,6 @@ async function loadHistorySeqKeysForUser(adminClient, userId, { gameUid = '', se
   };
 }
 
-async function loadHistoryDedupeRowsForUser(adminClient, userId) {
-  const rowsForDedupe = [];
-
-  for (let page = 0; page < MAX_PAGES; page += 1) {
-    const from = page * PAGE_SIZE;
-    const to = from + PAGE_SIZE - 1;
-    const { data, error } = await adminClient
-      .from('history')
-      .select(
-        'seq_id, game_uid, pool_id, server_id, region, timestamp, character_name, item_name, character_id, rarity, is_free'
-      )
-      .eq('user_id', userId)
-      .order('record_id', { ascending: true })
-      .range(from, to);
-
-    if (error) throw error;
-
-    const rows = Array.isArray(data) ? data : [];
-    rowsForDedupe.push(...rows);
-    if (rows.length < PAGE_SIZE) {
-      return rowsForDedupe;
-    }
-  }
-
-  return rowsForDedupe;
-}
-
-function normalizeDedupeValue(value) {
-  return String(value || '').trim();
-}
-
-function normalizeDedupeTimestamp(value) {
-  const normalized = normalizeDedupeValue(value);
-  if (!normalized) return '';
-
-  const parsed = new Date(normalized);
-  return Number.isNaN(parsed.getTime()) ? normalized : parsed.toISOString();
-}
-
-function getDedupeSeqId(row) {
-  return normalizeDedupeValue(row?.seq_id || row?.seqId);
-}
-
-function getDedupeGameUid(row) {
-  return normalizeDedupeValue(row?.game_uid || row?.gameUid);
-}
-
-function getDedupePoolId(row) {
-  return normalizeDedupeValue(row?.pool_id || row?.poolId);
-}
-
-function getDedupeServerId(row) {
-  return normalizeDedupeValue(row?.server_id || row?.serverId);
-}
-
-function getDedupeRegion(row) {
-  return normalizeDedupeValue(row?.region || row?.serverRegion);
-}
-
-function getDedupeAccountKey(row) {
-  const gameUid = getDedupeGameUid(row);
-  if (!gameUid) {
-    return '';
-  }
-
-  return (
-    buildGameAccountKey({
-    gameUid,
-    serverId: getDedupeServerId(row),
-    region: getDedupeRegion(row),
-    }) || gameUid
-  );
-}
-
-function getDedupeItemIdentities(row) {
-  return [
-    ...new Set(
-      [
-    row?.character_id,
-    row?.item_id,
-    row?.charId,
-    row?.weaponId,
-    row?.character_name,
-    row?.characterName,
-    row?.item_name,
-    row?.name,
-      ]
-        .map((value) => normalizeDedupeValue(value))
-        .filter(Boolean)
-    ),
-  ];
-}
-
-function buildHistoryDedupeKeys(row) {
-  const gameUid = getDedupeGameUid(row);
-  const accountKey = getDedupeAccountKey(row);
-  const isServerScoped = Boolean(accountKey && accountKey !== gameUid);
-  const poolId = getDedupePoolId(row);
-  const seqId = getDedupeSeqId(row);
-  const timestamp = normalizeDedupeTimestamp(row?.timestamp);
-  const itemIdentities = getDedupeItemIdentities(row);
-  const rarity = normalizeDedupeValue(row?.rarity);
-  const isFree = row?.is_free === true || row?.isFree === true ? 'free' : 'paid';
-  const keys = [];
-
-  if (seqId) {
-    if (!gameUid && poolId) keys.push(`pool-seq:${poolId}:${seqId}`);
-    if (isServerScoped && poolId) keys.push(`account-pool-seq:${accountKey}:${poolId}:${seqId}`);
-    if (!isServerScoped && gameUid && poolId) keys.push(`game-pool-seq:${gameUid}:${poolId}:${seqId}`);
-  }
-
-  itemIdentities.forEach((itemIdentity) => {
-    if (seqId && timestamp && rarity) {
-      // kwer 旧 JSON 可能没有 gameUid 或仍使用旧池 ID；同一用户内 seq + 时间 + 物品足以兜底识别同一条历史。
-      keys.push(`seq-time-item:${seqId}:${timestamp}:${itemIdentity}:${rarity}`);
-    }
-
-    if (isServerScoped && seqId && timestamp && rarity) {
-      keys.push(`account-seq-time-item:${accountKey}:${seqId}:${timestamp}:${itemIdentity}:${rarity}`);
-    }
-
-    if (!isServerScoped && gameUid && seqId && timestamp && rarity) {
-      // 跨来源导入时旧 JSON 可能缺少可映射池 ID，但 seq + 时间 + 物品身份仍能稳定指向同一抽卡记录。
-      keys.push(`game-seq-time-item:${gameUid}:${seqId}:${timestamp}:${itemIdentity}:${rarity}`);
-    }
-
-    if (!seqId && isServerScoped && poolId && timestamp && rarity) {
-      keys.push(`account-pool-time-item:${accountKey}:${poolId}:${timestamp}:${itemIdentity}:${rarity}:${isFree}`);
-    }
-
-    if (!seqId && !isServerScoped && gameUid && poolId && timestamp && rarity) {
-      keys.push(`game-pool-time-item:${gameUid}:${poolId}:${timestamp}:${itemIdentity}:${rarity}:${isFree}`);
-    }
-
-    if (!seqId && isServerScoped && timestamp && rarity) {
-      keys.push(`account-time-item:${accountKey}:${timestamp}:${itemIdentity}:${rarity}:${isFree}`);
-    }
-
-    if (!seqId && !isServerScoped && gameUid && timestamp && rarity) {
-      keys.push(`game-time-item:${gameUid}:${timestamp}:${itemIdentity}:${rarity}:${isFree}`);
-    }
-  });
-
-  return keys;
-}
-
-function createHistoryDedupeSet(rows) {
-  const dedupeKeys = new Set();
-  (Array.isArray(rows) ? rows : []).forEach((row) => {
-    buildHistoryDedupeKeys(row).forEach((key) => dedupeKeys.add(key));
-  });
-  return dedupeKeys;
-}
-
-function filterDuplicateHistoryRows(rows, existingRows) {
-  const dedupeKeys = createHistoryDedupeSet(existingRows);
-  const newRows = [];
-  let duplicateCount = 0;
-
-  (Array.isArray(rows) ? rows : []).forEach((row) => {
-    const rowKeys = buildHistoryDedupeKeys(row);
-    const duplicate = rowKeys.some((key) => dedupeKeys.has(key));
-
-    if (duplicate) {
-      duplicateCount += 1;
-      return;
-    }
-
-    newRows.push(row);
-    rowKeys.forEach((key) => dedupeKeys.add(key));
-  });
-
-  return {
-    newRows,
-    duplicateCount,
-  };
-}
-
 function normalizeTextValues(values) {
   return [
     ...new Set((Array.isArray(values) ? values : []).map((value) => String(value || '').trim()).filter(Boolean)),
@@ -1479,159 +1301,9 @@ async function handleResolveAccountGachaAliases(body, res, adminClient, { option
   });
 }
 
-function buildHistoryAccountKeyFromRow(row) {
-  const gameUid = normalizeAccountText(row?.game_uid || row?.gameUid);
-  if (!gameUid) {
-    return '';
-  }
-
-  return (
-    buildGameAccountKey({
-    gameUid,
-    serverId: row?.server_id || row?.serverId,
-    region: row?.region || row?.serverRegion,
-    }) || gameUid
-  );
-}
-
-function matchesServerLabelUpdateTarget(row, { accountKey = '', currentServerId = '', currentRegion = '' } = {}) {
-  const rowServerId = normalizeAccountText(row?.server_id || row?.serverId);
-  const rowRegion = normalizeAccountText(row?.region || row?.serverRegion, 80);
-  const rowGameUid = normalizeAccountText(row?.game_uid || row?.gameUid || row?.hg_uid || row?.hgUid, 120);
-
-  if (accountKey) {
-    return (
-      buildHistoryAccountKeyFromRow(row) === accountKey || rowGameUid === accountKey || (!rowServerId && !rowRegion)
-    );
-  }
-
-  if (currentServerId) {
-    return rowServerId === currentServerId;
-  }
-
-  if (currentRegion) {
-    return rowRegion === currentRegion;
-  }
-
-  return !rowServerId && !rowRegion;
-}
-
-async function loadHistoryRowsForServerLabelUpdate(adminClient, userId, gameUid) {
-  const rows = [];
-
-  for (let page = 0; page < MAX_PAGES; page += 1) {
-    const from = page * PAGE_SIZE;
-    const to = from + PAGE_SIZE - 1;
-    const { data, error } = await adminClient
-      .from('history')
-      .select(
-        'id, record_id, game_uid, server_id, region, seq_id, pool_id, timestamp, character_name, item_name, character_id, rarity, is_free'
-      )
-      .eq('user_id', userId)
-      .eq('game_uid', gameUid)
-      .order('record_id', { ascending: true })
-      .range(from, to);
-
-    if (error) throw error;
-
-    const pageRows = Array.isArray(data) ? data : [];
-    rows.push(...pageRows);
-    if (pageRows.length < PAGE_SIZE) {
-      return rows;
-    }
-  }
-
-  return rows;
-}
-
-function getHistoryInternalId(row) {
-  const internalId = Number(row?.id);
-  return Number.isInteger(internalId) && internalId > 0 ? internalId : null;
-}
-
-function collectDuplicateHistoryRecordIdsForServerMerge(rows, { serverId, region } = {}) {
-  const seenKeys = new Set();
-  const duplicateIds = [];
-
-  (Array.isArray(rows) ? rows : []).forEach((row) => {
-    const mergedRow = {
-      ...row,
-      serverId,
-      server_id: serverId,
-      region,
-    };
-    const rowKeys = buildHistoryDedupeKeys(mergedRow);
-    if (rowKeys.length === 0) {
-      return;
-    }
-
-    const isDuplicate = rowKeys.some((key) => seenKeys.has(key));
-    if (isDuplicate) {
-      const internalId = getHistoryInternalId(row);
-      if (internalId !== null) {
-        duplicateIds.push(internalId);
-      }
-      return;
-    }
-
-    rowKeys.forEach((key) => seenKeys.add(key));
-  });
-
-  return duplicateIds;
-}
-
-async function updateHistoryServerLabelByInternalIds(
-  adminClient,
-  userId,
-  gameUid,
-  internalIds,
-  { serverId, region } = {}
-) {
-  let updated = 0;
-
-  for (let index = 0; index < internalIds.length; index += MAX_SERVER_LABEL_WRITE_IDS) {
-    const chunk = internalIds.slice(index, index + MAX_SERVER_LABEL_WRITE_IDS);
-    const { error } = await adminClient
-      .from('history')
-      .update({
-        server_id: serverId,
-        region,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('user_id', userId)
-      .eq('game_uid', gameUid)
-      .in('id', chunk);
-
-    if (error) throw error;
-    updated += chunk.length;
-  }
-
-  return updated;
-}
-
-async function deleteHistoryRowsByInternalIds(adminClient, userId, gameUid, internalIds) {
-  let deleted = 0;
-
-  for (let index = 0; index < internalIds.length; index += MAX_SERVER_LABEL_WRITE_IDS) {
-    const chunk = internalIds.slice(index, index + MAX_SERVER_LABEL_WRITE_IDS);
-    const { error } = await adminClient
-      .from('history')
-      .delete()
-      .eq('user_id', userId)
-      .eq('game_uid', gameUid)
-      .in('id', chunk);
-
-    if (error) throw error;
-    deleted += chunk.length;
-  }
-
-  return deleted;
-}
-
 async function handleUpdateAccountServerLabel(body, res, adminClient, userId) {
   const gameUid = normalizeAccountText(body.gameUid || body.game_uid);
-  const accountKey = normalizeAccountText(body.accountKey || body.account_key, 240);
-  const currentServerId = normalizeAccountText(body.currentServerId || body.current_server_id, 80);
+  const currentServerId = normalizeAccountText(body.currentServerId || body.current_server_id, 80) || 'legacy';
   const currentRegion = normalizeAccountText(body.currentRegion || body.current_region, 80);
   const mergeGameUid = body.mergeGameUid === true || body.merge_game_uid === true;
   const serverId = normalizeGameAccountServerId({
@@ -1651,44 +1323,24 @@ async function handleUpdateAccountServerLabel(body, res, adminClient, userId) {
     return sendError(res, 400, 'Missing server label', 'server_label_required');
   }
 
-  const rows = await loadHistoryRowsForServerLabelUpdate(adminClient, userId, gameUid);
-  let targetRows = rows.filter(
-    (row) => mergeGameUid || matchesServerLabelUpdateTarget(row, { accountKey, currentServerId, currentRegion })
-  );
-
-if (!mergeGameUid && targetRows.length === 0) {
-  targetRows = rows;
-}
-  const duplicateIds = mergeGameUid
-    ? collectDuplicateHistoryRecordIdsForServerMerge(targetRows, { serverId, region })
-    : [];
-  const duplicateIdSet = new Set(duplicateIds);
-  const targetIds = targetRows
-    .map((row) => getHistoryInternalId(row))
-    .filter((value) => !duplicateIdSet.has(value))
-    .filter((value) => value !== null && value !== undefined);
-
-  if (targetIds.length === 0 && duplicateIds.length === 0) {
-    return res.status(200).json({
-      success: true,
-      updated: 0,
-      deletedDuplicates: 0,
-      serverId,
-      region,
-      mergeGameUid,
-    });
-  }
-
-  const deletedDuplicates = await deleteHistoryRowsByInternalIds(adminClient, userId, gameUid, duplicateIds);
-  const updated = await updateHistoryServerLabelByInternalIds(adminClient, userId, gameUid, targetIds, {
-    serverId,
-    region,
+  const { data, error } = await adminClient.rpc('update_history_server_label_atomic', {
+    p_user_id: userId,
+    p_game_uid: gameUid,
+    p_source_scope: currentServerId,
+    p_source_region: currentRegion,
+    p_server_id: serverId,
+    p_region: region,
+    p_merge: mergeGameUid,
   });
+  if (error?.code === '40001' || error?.code === '23505') {
+    return sendError(res, 409, '区服范围已变化或记录发生冲突，请刷新后核对', 'server_label_conflict');
+  }
+  if (error) throw error;
 
   return res.status(200).json({
     success: true,
-    updated,
-    deletedDuplicates,
+    updated: data.updated,
+    deletedDuplicates: data.deletedDuplicates,
     serverId,
     region,
     mergeGameUid,
@@ -1706,6 +1358,12 @@ async function handleSaveAccountGachaData(
   const history = Array.isArray(body.history) ? body.history.slice(0, MAX_WRITE_HISTORY) : [];
   let savedPoolCount = 0;
   let protectedPoolCount = 0;
+  const fileImport = body.action === 'saveFileHistory';
+  if (fileImport && (pools.length || history.length !== body.history?.length || !history.length
+    || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(body.uploadId || ''))
+    || !Number.isSafeInteger(body.batchNo) || body.batchNo < 0 || body.batchNo > 10_000)) {
+    throw new AccountGachaDataRequestError('导入明细批次无效', 'invalid_file_history_batch');
+  }
 
   const invalidPoolRecord = pools.find((pool) => isReservedPoolTypeId(getPoolIdCandidate(pool)));
   const invalidHistoryRecord = history.find((record) => isReservedPoolTypeId(record?.poolId || record?.pool_id));
@@ -1755,28 +1413,10 @@ async function handleSaveAccountGachaData(
       ),
       user_id: userId,
     }));
-    const canonicalPoolIds = [...new Set(rows.map((row) => row.pool_id).filter(Boolean))];
-    const { data: existingPools, error: existingPoolsError } =
-      canonicalPoolIds.length > 0
-        ? await adminClient.from('pools').select('pool_id, user_id').in('pool_id', canonicalPoolIds)
-        : { data: [], error: null };
-    if (existingPoolsError) throw existingPoolsError;
-
-    const existingOwnerByPoolId = new Map(
-      (Array.isArray(existingPools) ? existingPools : [])
-        .map((pool) => [String(pool?.pool_id || '').trim(), String(pool?.user_id || '').trim()])
-        .filter(([poolId]) => Boolean(poolId))
-    );
-    const writableRows = rows.filter((row) => {
-      const existingOwnerId = existingOwnerByPoolId.get(String(row.pool_id || '').trim());
-      return !existingOwnerId || existingOwnerId === userId;
-    });
-    protectedPoolCount = rows.length - writableRows.length;
-    if (writableRows.length > 0) {
-      const { error } = await adminClient.from('pools').upsert(writableRows, { onConflict: 'pool_id' });
+    const { data, error } = await adminClient.rpc('save_shared_pool_metadata', { p_user_id: userId, p_rows: rows });
     if (error) throw error;
-      savedPoolCount = writableRows.length;
-    }
+    savedPoolCount = data;
+    protectedPoolCount = rows.length - savedPoolCount;
   }
 
   if (history.length > 0) {
@@ -1830,25 +1470,30 @@ async function handleSaveAccountGachaData(
     if (poolWindowError) throw poolWindowError;
     const availability = validateWorkbenchPoolOperations({ entries: rows, pools: poolWindows || [] });
     if (availability.length) throw new AccountGachaDataRequestError(availability.map(item => item.message).join('；'), 'pool_not_open', 409);
-    const existingRows = await loadHistoryDedupeRowsForUser(adminClient, userId);
-    const { newRows, duplicateCount } = filterDuplicateHistoryRows(rows, existingRows);
-
-    if (newRows.length > 0) {
-      await upsertHistoryRowsWithOptionalColumnFallback(newRows, (pendingRows, onConflict) =>
-        adminClient.from('history').upsert(pendingRows, { onConflict })
-      );
-    }
+    const { data: receipt, error } = await adminClient.rpc('save_file_history_rows', {
+      p_user_id: userId,
+      p_rows: rows.map((row, index) => ({
+        ...row,
+        target_status_explicit: history[index].targetStatusExplicit === true || history[index].target_status_explicit === true,
+        import_free_status_known: (history[index].importFreeStatusKnown ?? history[index].import_free_status_known) !== false,
+      })),
+      p_upload_id: fileImport ? body.uploadId : null,
+      p_batch_no: fileImport ? body.batchNo : null,
+    });
+    if (error?.code === '40001') return sendError(res, 409, '导入批次内容或对应目录已变化，请重新选择文件', 'file_import_batch_changed');
+    if (error) throw error;
 
     return res.status(200).json({
       success: true,
       saved: {
         pools: savedPoolCount,
-        history: newRows.length,
+        history: receipt.inserted,
       },
       skipped: {
         pools: Math.max(0, (Array.isArray(body.pools) ? body.pools.length : 0) - pools.length) + protectedPoolCount,
-        history: Math.max(0, (Array.isArray(body.history) ? body.history.length : 0) - history.length) + duplicateCount,
+        history: body.history.length - history.length + receipt.existing,
       },
+      conflicts: { history: receipt.conflicts },
     });
   }
 
@@ -2071,6 +1716,9 @@ async function handleDeleteDetailedHistoryRecord(body, res, adminClient, userId)
 
 async function handleDeleteAccountGachaData(req, res, adminClient, userId) {
   const body = parseRequestBody(req);
+  if (body.expectedOwnerId != null && body.expectedOwnerId !== userId) {
+    return sendError(res, 409, '登录账号已变化，请刷新后再清理数据。', 'account_owner_changed');
+  }
   const action = String(body.action || '').trim();
 
   if (action === 'record') {
@@ -2114,56 +1762,35 @@ async function handleDeleteAccountGachaData(req, res, adminClient, userId) {
     });
   }
 
-  if (action === 'poolHistory') {
+  if (action === 'poolHistory' || action === 'pool') {
     const poolId = normalizePoolId(body.poolId);
     if (!poolId) {
       return sendError(res, 400, 'Missing pool id', 'pool_id_required');
     }
 
-    const { error } = await adminClient.from('history').delete().eq('user_id', userId).eq('pool_id', poolId);
+    const { error, count } = await adminClient
+      .from('history').delete({ count: 'exact' }).eq('user_id', userId).eq('pool_id', poolId);
 
     if (error) throw error;
 
     return res.status(200).json({
       success: true,
       deleted: {
-        history: null,
+        history: count,
         pools: 0,
       },
     });
   }
 
-  if (action === 'pool') {
-    const poolId = normalizePoolId(body.poolId);
-    if (!poolId) {
-      return sendError(res, 400, 'Missing pool id', 'pool_id_required');
-    }
-
-    const { error } = await adminClient.from('pools').delete().eq('user_id', userId).eq('pool_id', poolId);
-
+  if (action === 'all') {
+    const { error, count } = await adminClient.from('history').delete({ count: 'exact' }).eq('user_id', userId);
     if (error) throw error;
 
     return res.status(200).json({
       success: true,
       deleted: {
-        history: 0,
-        pools: 1,
-      },
-    });
-  }
-
-  if (action === 'all') {
-    const { error: historyError } = await adminClient.from('history').delete().eq('user_id', userId);
-    if (historyError) throw historyError;
-
-    const { error: poolError } = await adminClient.from('pools').delete().eq('user_id', userId);
-    if (poolError) throw poolError;
-
-    return res.status(200).json({
-      success: true,
-      deleted: {
-        history: null,
-        pools: null,
+        history: count,
+        pools: 0,
       },
     });
   }
@@ -2221,6 +1848,12 @@ export default async function accountGachaDataHandler(req, res) {
 
     if (req.method === 'POST') {
       const body = parseRequestBody(req);
+      if (body.expectedOwnerId != null && body.expectedOwnerId !== authResult.user.id) {
+        return sendError(res, 409, '账号已切换，请重新打开该账号的导入预览', 'import_owner_changed');
+      }
+      if (body.action === 'saveFileHistory' && body.expectedOwnerId !== authResult.user.id) {
+        return sendError(res, 400, '缺少导入草稿所属账号', 'import_owner_required');
+      }
       if (body.action === 'resolveAliases') {
         await handleResolveAccountGachaAliases(body, res, dbClient, {
           optionalAliases: !useAdminFeatures,

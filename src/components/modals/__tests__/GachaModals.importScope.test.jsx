@@ -27,18 +27,21 @@ describe('file import server confirmation', () => {
     expect(confirmImport).toHaveBeenCalledWith({ accountOverride: null });
   });
 
-  it('lets a manually confirmed Excel choose Bilibili explicitly and explains unnamed backup results', async () => {
-    const confirmImport = vi.fn();
-    preview({ ...base, sourceFormatId: 'endfield_helper_summary_xlsx', accountServerMissing: true,
-      history: [{ gameUid: 'same', nickName: '测试', rarity: 4, timestamp: '2026-09-02T03:42:29.322Z' }] }, confirmImport);
-    const select = screen.getByRole('combobox', { name: 'Excel 游戏区服' });
-    await waitFor(() => expect(select).toHaveValue(''));
-    fireEvent.change(select, { target: { value: 'bilibili' } });
-    const button = screen.getByRole('button', { name: 'modals.import.confirm' });
-    await waitFor(() => expect(button).toBeEnabled());
-    expect(screen.getByText(/本次导入区服：/)).toHaveTextContent('B服');
-    expect(screen.getByText(/备份有 1 条记录缺少对象名称/)).toBeInTheDocument();
-    fireEvent.click(button);
-    expect(confirmImport).toHaveBeenCalledWith({ accountOverride: { gameUid: 'same', nickName: '测试', serverId: 'bilibili' } });
-  });
+  it.each([['1', '官服'], ['bilibili', 'B服'], ['2', '亚服'], ['3', '欧/美服']])(
+    'requires a server for a manually confirmed Excel and sends %s', async (serverId, serverLabel) => {
+      const confirmImport = vi.fn();
+      preview({ ...base, sourceFormatId: 'endfield_helper_summary_xlsx', accountServerMissing: true,
+        history: [{ gameUid: 'same', nickName: '测试', rarity: 4, timestamp: '2026-09-02T03:42:29.322Z' }] }, confirmImport);
+      const select = screen.getByRole('combobox', { name: 'Excel 游戏区服' });
+      await waitFor(() => expect(select).toHaveValue(''));
+      const button = screen.getByRole('button', { name: 'modals.import.confirm' });
+      expect(button).toBeDisabled();
+      fireEvent.change(select, { target: { value: serverId } });
+      await waitFor(() => expect(button).toBeEnabled());
+      expect(screen.getByText(/本次导入区服：/)).toHaveTextContent(serverLabel);
+      expect(screen.getByText(/备份有 1 条记录缺少对象名称/)).toBeInTheDocument();
+      fireEvent.click(button);
+      expect(confirmImport).toHaveBeenCalledWith({ accountOverride: { gameUid: 'same', nickName: '测试', serverId } });
+    }
+  );
 });

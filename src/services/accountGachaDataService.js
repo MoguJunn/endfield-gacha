@@ -5,12 +5,6 @@ import { PERSONAL_ANALYSIS_SCHEMA_VERSION } from '../../shared/personalAnalysisV
 import { createContributorDemoReadonlyError, isContributorDemoSessionActive } from '../dev/contributorDemoMode.js';
 import { checkSnapshotVersions } from './snapshotChangeService.js';
 import { readPersonalSnapshot } from './personalSnapshotCache.js';
-import {
-  getContributorDemoRuntimeAnalysis,
-  getContributorDemoRuntimeHistory,
-  getContributorDemoRuntimeHistoryPage,
-  getContributorDemoRuntimeSimulatorInheritance,
-} from '../dev/contributorDemoRuntimeData.js';
 
 const PERSONAL_ANALYSIS_TIMEOUT_MS = 120000;
 
@@ -37,6 +31,7 @@ function createAccountGachaDataError(data, response, fallbackMessage, fallbackCo
 
 export async function loadAccountGachaData() {
   if (isContributorDemoSessionActive()) {
+    const { getContributorDemoRuntimeHistory } = await import('../dev/contributorDemoRuntimeData.js');
     const history = getContributorDemoRuntimeHistory();
     return {
       history,
@@ -85,6 +80,7 @@ export async function loadAccountGachaAnalysis({ ownerId = '', checkVersion = fa
 
 async function fetchAccountGachaAnalysis({ accountKey = '', viewKey = '', locale = 'zh-CN' } = {}) {
   if (isContributorDemoSessionActive()) {
+    const { getContributorDemoRuntimeAnalysis } = await import('../dev/contributorDemoRuntimeData.js');
     return getContributorDemoRuntimeAnalysis({ accountKey, viewKey, locale });
   }
   const headers = await buildAccountGachaHeaders();
@@ -147,6 +143,7 @@ async function fetchAccountGachaAnalysis({ accountKey = '', viewKey = '', locale
 
 export async function loadSimulatorInheritance({ accountKey = '' } = {}) {
   if (isContributorDemoSessionActive()) {
+    const { getContributorDemoRuntimeSimulatorInheritance } = await import('../dev/contributorDemoRuntimeData.js');
     const result = getContributorDemoRuntimeSimulatorInheritance({ accountKey });
     return {
       ...result,
@@ -208,6 +205,7 @@ export async function loadSimulatorInheritance({ accountKey = '' } = {}) {
 
 export async function loadAccountGachaSeqKeys({ gameUid = '', accountKey = '', serverId = '', region = '' } = {}) {
   if (isContributorDemoSessionActive()) {
+    const { getContributorDemoRuntimeHistory } = await import('../dev/contributorDemoRuntimeData.js');
     const history = getContributorDemoRuntimeHistory();
     return {
       keys: history.map((record) => ({
@@ -270,6 +268,7 @@ export async function loadAccountGachaHistoryPage({
   limit = 50,
 } = {}) {
   if (isContributorDemoSessionActive()) {
+    const { getContributorDemoRuntimeHistoryPage } = await import('../dev/contributorDemoRuntimeData.js');
     return getContributorDemoRuntimeHistoryPage({ poolId, cursor, limit });
   }
   const headers = await buildAccountGachaHeaders();
@@ -512,11 +511,13 @@ export async function loadAllAccountGachaHistoryForAccounts({
   };
 }
 
-export async function saveAccountGachaData({ pools = [], history = [] } = {}) {
+export async function saveAccountGachaData({ pools = [], history = [], expectedOwnerId, fileImport = false, uploadId, batchNo, signal } = {}) {
+  signal?.throwIfAborted();
   if (isContributorDemoSessionActive()) {
     throw createContributorDemoReadonlyError('saveAccountGachaData');
   }
   const headers = await buildAccountGachaHeaders();
+  signal?.throwIfAborted();
   headers['Content-Type'] = 'application/json';
 
   const { response, data } = await fetchJsonWithTimeout(
@@ -525,7 +526,8 @@ export async function saveAccountGachaData({ pools = [], history = [] } = {}) {
       method: 'POST',
       credentials: 'same-origin',
       headers,
-      body: JSON.stringify({ pools, history }),
+      ...(signal ? { signal } : {}),
+      body: JSON.stringify({ pools, history, expectedOwnerId, ...(fileImport ? { action: 'saveFileHistory', uploadId, batchNo } : {}) }),
     },
     {
       label: 'account-gacha-data-save',
@@ -540,6 +542,7 @@ export async function saveAccountGachaData({ pools = [], history = [] } = {}) {
   return {
     saved: data?.saved || { pools: 0, history: 0 },
     skipped: data?.skipped || { pools: 0, history: 0 },
+    ...(data?.conflicts ? { conflicts: data.conflicts } : {}),
   };
 }
 
@@ -710,10 +713,11 @@ export async function deleteAccountGachaData(payload) {
   };
 }
 
-export function deleteAccountGachaRecords(recordIds) {
+export function deleteAccountGachaRecords(recordIds, expectedOwnerId) {
   return deleteAccountGachaData({
     action: 'records',
     recordIds,
+    expectedOwnerId,
   });
 }
 
@@ -729,23 +733,26 @@ export function deleteAccountGachaRecord({ recordId, gameUid, serverScope, curre
   });
 }
 
-export function deleteAccountGachaPoolHistory(poolId) {
+export function deleteAccountGachaPoolHistory(poolId, expectedOwnerId) {
   return deleteAccountGachaData({
     action: 'poolHistory',
     poolId,
+    expectedOwnerId,
   });
 }
 
-export function deleteAccountGachaPool(poolId) {
+export function deleteAccountGachaPool(poolId, expectedOwnerId) {
   return deleteAccountGachaData({
     action: 'pool',
     poolId,
+    expectedOwnerId,
   });
 }
 
-export function deleteAllAccountGachaData() {
+export function deleteAllAccountGachaData(expectedOwnerId) {
   return deleteAccountGachaData({
     action: 'all',
+    expectedOwnerId,
   });
 }
 

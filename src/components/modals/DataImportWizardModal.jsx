@@ -2,6 +2,7 @@ import { createElement, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, Database, ExternalLink, FileJson, Globe2, Table2, Upload, X } from 'lucide-react';
 import { useI18n } from '../../i18n/index.js';
+import useModalDialog from '../../hooks/useModalDialog.js';
 
 function ImportSourceCard({
   icon,
@@ -66,6 +67,7 @@ function ImportSourceCard({
 
       <button
         type="button"
+        aria-label={`${actionLabel} · ${title}`}
         disabled={disabled}
         onClick={() => inputRef.current?.click()}
         className={`mt-4 flex w-full items-center justify-center gap-2 border px-4 py-2.5 text-xs font-black uppercase tracking-wider transition-colors ${disabled
@@ -92,17 +94,19 @@ export default function DataImportWizardModal({
   onImportFile
 }) {
   const { t } = useI18n();
+  const dialogRef = useModalDialog(isOpen);
 
   if (!isOpen) {
     return null;
   }
 
   const modal = (
-    <div className="app-modal-backdrop fixed inset-0 z-[95] bg-slate-950/70 backdrop-blur-md">
+    <dialog ref={dialogRef}
+      className="app-modal-backdrop fixed inset-0 m-0 h-full max-h-none w-full max-w-none bg-slate-950/70 backdrop-blur-md [&:not([open])]:hidden"
+      aria-label={t('import.fileWizard.title')}
+      onClick={event => { if (event.target === event.currentTarget) onClose(); }}
+      onCancel={event => { event.preventDefault(); onClose(); }}>
       <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={t('import.fileWizard.title')}
         className="app-modal-panel w-full max-w-5xl border border-zinc-200 bg-white shadow-2xl dark:border-zinc-800 dark:bg-[#101012]"
         style={{ clipPath: 'polygon(0 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 18px 100%, 0 calc(100% - 18px))' }}
       >
@@ -203,7 +207,7 @@ export default function DataImportWizardModal({
           {t('import.fileWizard.footer')}
         </div>
       </div>
-    </div>
+    </dialog>
   );
 
   if (typeof document !== 'undefined' && document.body) {

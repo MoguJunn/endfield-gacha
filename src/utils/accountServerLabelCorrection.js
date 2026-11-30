@@ -134,7 +134,7 @@ export async function updateAccountServerLabel({
   setHistory,
   currentGameUid,
   switchGameAccount,
-  mergeGameUid = true,
+  mergeGameUid = false,
   mergeAccounts = [],
 } = {}) {
   const option = ACCOUNT_SERVER_LABEL_OPTIONS.find(item => item.serverId === String(nextServerId || '').trim());
@@ -158,7 +158,7 @@ export async function updateAccountServerLabel({
   const result = await updateAccountGachaServerLabel({
     gameUid,
     accountKey: account.accountKey || account.account_key || accountValue,
-    currentServerId: account.serverId || account.server_id || '',
+    currentServerId: account.serverScope || account.server_scope || account.serverId || account.server_id || 'legacy',
     currentRegion: account.region || '',
     serverId: option.serverId,
     region,

@@ -213,6 +213,10 @@ export default async function dataWorkbenchHandler(req, res) {
     const auth = await resolveAuthenticatedRequestUser(req, { adminClient: db, touch: true });
     if (!auth.ok) throw new WorkbenchError(auth.code || 'authentication_required', auth.error || '请先登录', auth.status || 401);
     const url = new URL(req.url || '/api/data-workbench', 'http://localhost');
+    const expectedOwnerId = url.searchParams.get('expectedOwnerId');
+    if (expectedOwnerId !== null && expectedOwnerId !== auth.user.id) {
+      throw new WorkbenchError('workbench_owner_changed', '登录账号已变化，请重新打开导入预览。', 409);
+    }
     if (req.method === 'GET') return await handleGet(db, auth.user.id, url, res);
     const body = parseWorkbenchBody(req);
     if (req.method === 'POST') return await handlePost(db, auth.user.id, url, body, res);

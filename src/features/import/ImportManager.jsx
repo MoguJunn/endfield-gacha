@@ -6,7 +6,6 @@ import { useAuthStore, usePoolStore } from '../../stores';
 import {
   buildGameAccountKey,
   buildImportedGameAccountMetadataEntries,
-  buildHistorySeqDedupeKeys,
   isGameAccountSelectionMatch,
   saveGameAccountMetadata
 } from '../../utils/gameAccountMetadata.js';
@@ -14,7 +13,6 @@ import { useCloudSync } from '../../hooks';
 import { usePersonalGameAccounts } from '../../hooks/app/usePersonalGameAccounts.js';
 import { getImportAccountScopeConflicts } from '../../utils/importAccountScope.js';
 import {
-  loadAccountGachaSeqKeys,
   resolveAccountGachaAliases,
   saveAccountGachaData,
 } from '../../services/accountGachaDataService.js';
@@ -22,10 +20,7 @@ import {
   isOAuthAccountCompletionRequired,
   loadAccountSecurityState,
 } from '../../services/accountSecurityService.js';
-import {
-  filterImportedHistoryRecords,
-  prepareOfficialImportPersistenceData,
-} from './importPersistence.js';
+import { prepareOfficialImportPersistenceData } from './importPersistence.js';
 import { notifyOfficialBotImportUpdated } from '../../services/accountIntegrationsService.js';
 import OfficialAPIImport from './OfficialAPIImport';
 import { getPoolName } from './importShared.js';
@@ -283,7 +278,7 @@ export default function ImportManager({ isOpen, onClose, onImportComplete, onOpe
 
   useEffect(() => () => {
     completionGenerationRef.current += 1;
-  }, []);
+  }, [isOpen, user?.id]);
 
   // 处理子组件的获取状态变化
   const handleFetchStatusChange = useCallback((status) => {
@@ -322,55 +317,39 @@ export default function ImportManager({ isOpen, onClose, onImportComplete, onOpe
    */
   const savePoolsToServer = useCallback(async (poolEntries) => {
     if (!user || poolEntries.length === 0) return;
-    await saveAccountGachaData({ pools: poolEntries });
+    await saveAccountGachaData({ pools: poolEntries, expectedOwnerId: user.id });
   }, [user]);
 
   /**
    * 直接保存历史记录到 Supabase
    */
-  const saveHistoryToServer = useCallback(async (records) => {
-    if (!user || records.length === 0) {
-      return { savedHistory: 0, skippedHistory: 0 };
-    }
-
+  const saveHistoryToServer = useCallback(async (records, isStale) => {
     const batchSize = 100;
-    let processedCount = 0;
+    const uploadId = crypto.randomUUID();
     let savedHistory = 0;
     let skippedHistory = 0;
+    let conflicts = 0;
 
     for (let i = 0; i < records.length; i += batchSize) {
+      if (isStale()) return null;
       const batch = records.slice(i, i + batchSize);
       // eslint-disable-next-line no-await-in-loop -- history batches must be persisted in order so progress and retry boundaries stay deterministic
-      const result = await saveAccountGachaData({ history: batch });
-      savedHistory += Number(result?.saved?.history || 0);
-      skippedHistory += Number(result?.skipped?.history || 0);
-      processedCount += batch.length;
-      setSaveProgress({ current: processedCount, total: records.length });
-    }
-
-    return { savedHistory, skippedHistory };
-  }, [user]);
-
-  /**
-   * 从服务器查询已存在的记录（用于去重）
-   * 使用 game_uid + pool_id + seq_id 组合作为唯一标识
-   * 注意：seqId 是每个卡池独立的序列号，不同卡池可能有相同的 seqId
-   */
-  const getExistingSeqIds = useCallback(async ({ gameUid, accountKey, serverId, region } = {}) => {
-    if (!user) return new Set();
-
-    try {
-      const { keys } = await loadAccountGachaSeqKeys({ gameUid, accountKey, serverId, region });
-      const dedupeKeys = new Set();
-      keys.forEach((row) => {
-        buildHistorySeqDedupeKeys(row).forEach(key => dedupeKeys.add(key));
+      const result = await saveAccountGachaData({
+        history: batch,
+        expectedOwnerId: user.id,
+        fileImport: true,
+        uploadId,
+        batchNo: i / batchSize,
       });
-      return dedupeKeys;
-    } catch (error) {
-      appLogger.error('[ImportManager] 查询已有记录失败:', error);
-      return new Set();
+      if (isStale()) return null;
+      savedHistory += result.saved.history;
+      skippedHistory += result.skipped.history;
+      conflicts += result.conflicts?.history || 0;
+      setSaveProgress({ current: i + batch.length, total: records.length });
     }
-  }, [user]);
+
+    return { savedHistory, skippedHistory, conflicts };
+  }, [user?.id]);
 
   /**
    * 处理 API 导入完成
@@ -378,7 +357,8 @@ export default function ImportManager({ isOpen, onClose, onImportComplete, onOpe
   const handleAPIImportComplete = useCallback(async (result) => {
     const completionGeneration = completionGenerationRef.current + 1;
     completionGenerationRef.current = completionGeneration;
-    const isCompletionStale = () => completionGenerationRef.current !== completionGeneration;
+    const isCompletionStale = () => completionGenerationRef.current !== completionGeneration
+      || useAuthStore.getState().user?.id !== user?.id;
 
     if (!result?.success) {
       if (!isCompletionStale()) {
@@ -538,41 +518,26 @@ export default function ImportManager({ isOpen, onClose, onImportComplete, onOpe
         }),
       });
 
-      // 1. 保存卡池到服务器
+      if (isCompletionStale()) return;
       await savePoolsToServer(poolEntries);
+      const saveResult = await saveHistoryToServer(historyRecords, isCompletionStale);
+      if (!saveResult || isCompletionStale()) return;
 
-      // 2. 从服务器获取已存在的记录进行去重（基于 game_uid + pool_id + seq_id）
-      const firstHistoryRecord = historyRecords[0] || null;
-      const existingSeqIds = await getExistingSeqIds({
-        gameUid: currentGameUid,
-        accountKey: currentAccountKey,
-        serverId: firstHistoryRecord?.serverId || firstHistoryRecord?.server_id || null,
-        region: firstHistoryRecord?.region || null,
-      });
-      const { newRecords, duplicateCount } = filterImportedHistoryRecords(historyRecords, existingSeqIds);
-
-      // 3. 保存新记录到服务器
-      let serverSkippedHistory = 0;
-      let savedHistoryCount = 0;
-      if (newRecords.length > 0) {
-        const saveResult = await saveHistoryToServer(newRecords);
-        serverSkippedHistory = saveResult.skippedHistory;
-        savedHistoryCount = saveResult.savedHistory;
-      } else {
-        // 即使没有新记录，也展示短暂的保存状态，提升体验
-        setSaveProgress({ current: historyRecords.length, total: historyRecords.length });
-        await new Promise(resolve => setTimeout(resolve, 800));
-      }
-
-      // 4. 设置导入结果
       const finalResult = {
         success: true,
-        records: newRecords,
+        records: historyRecords,
         summary: {
           ...result.summary,
           total: historyRecords.length,
-          newRecords: savedHistoryCount,
-          duplicates: duplicateCount + serverSkippedHistory
+          newRecords: saveResult.savedHistory,
+          duplicates: saveResult.skippedHistory,
+          conflicts: saveResult.conflicts,
+          ...(saveResult.conflicts ? { warnings: [
+            ...(result.summary?.warnings || []),
+            locale === 'en-US'
+              ? `${saveResult.conflicts} records conflict with stored history.`
+              : `${saveResult.conflicts} 条记录与已保存的明细冲突，未写入。`,
+          ] } : {}),
         },
         userInfo: result.userInfo
       };
@@ -583,6 +548,7 @@ export default function ImportManager({ isOpen, onClose, onImportComplete, onOpe
         preferredPoolId: currentPoolId,
         preferredGameUid: currentAccountKey || currentGameUid,
       });
+      if (isCompletionStale()) return;
       if (!refreshResult.ok) {
         throw refreshResult.error || new Error('导入后个人数据刷新失败');
       }
@@ -606,11 +572,12 @@ export default function ImportManager({ isOpen, onClose, onImportComplete, onOpe
       });
 
     } catch (error) {
+      if (isCompletionStale()) return;
       appLogger.error('[ImportManager] 保存数据失败:', error);
       setImportStatus(ImportStatus.ERROR);
       setErrorMessage(error.message || t('import.errorTitle'));
     }
-  }, [currentPoolId, existingAccounts, getExistingSeqIds, locale, notifyBotImportUpdated, onClose, onImportComplete, persistImportedAccountMetadata, pools, refreshPersonalData, saveHistoryToServer, savePoolsToServer, switchGameAccount, t, user]);
+  }, [currentPoolId, existingAccounts, locale, notifyBotImportUpdated, onClose, onImportComplete, persistImportedAccountMetadata, pools, refreshPersonalData, saveHistoryToServer, savePoolsToServer, switchGameAccount, t, user]);
 
   const handleReset = useCallback(() => {
     completionGenerationRef.current += 1;

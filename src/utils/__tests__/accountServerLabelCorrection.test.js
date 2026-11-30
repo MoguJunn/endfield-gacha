@@ -37,7 +37,7 @@ describe('accountServerLabelCorrection', () => {
     expect(groups[0].labels).toEqual(expect.arrayContaining(['国际服·亚服', '国际服·欧/美服']));
   });
 
-  it('treats a direct account correction as a full UID merge by default', async () => {
+  it('limits a direct correction to the selected server by default', async () => {
     const history = [
       { gameUid: '10000001', serverId: '1', seqId: '1', poolId: 'limited' },
       { gameUid: '10000001', serverId: '2', seqId: '2', poolId: 'limited' },
@@ -57,11 +57,11 @@ describe('accountServerLabelCorrection', () => {
     expect(updateAccountGachaServerLabel).toHaveBeenCalledWith(expect.objectContaining({
       gameUid: '10000001',
       serverId: 'bilibili',
-      mergeGameUid: true,
+      mergeGameUid: false,
     }));
     expect(setHistory).toHaveBeenCalledWith([
       expect.objectContaining({ gameUid: '10000001', serverId: 'bilibili' }),
-      expect.objectContaining({ gameUid: '10000001', serverId: 'bilibili' }),
+      expect.objectContaining({ gameUid: '10000001', serverId: '2' }),
       expect.objectContaining({ gameUid: '10000002', serverId: '1' }),
     ]);
   });

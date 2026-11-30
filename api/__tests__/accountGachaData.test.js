@@ -264,6 +264,8 @@ function createAdminClient() {
     deleteCalls: [],
     updateCalls: [],
     rpcCalls: [],
+    historySaveReceipt: null,
+    serverLabelReceipt: { updated: 1, deletedDuplicates: 0 },
     priorityRpcError: null,
     priorityQueued: true,
     immediateDispatchResult: {
@@ -343,6 +345,9 @@ function createAdminClient() {
     })),
     rpc: vi.fn(async (functionName, params = {}) => {
       state.rpcCalls.push({ functionName, params });
+      if (functionName === 'save_shared_pool_metadata') return { data: params.p_rows.length, error: null };
+      if (functionName === 'save_file_history_rows') return { data: state.historySaveReceipt || { inserted: params.p_rows.length, existing: 0, conflicts: 0 }, error: null };
+      if (functionName === 'update_history_server_label_atomic') return { data: state.serverLabelReceipt, error: null };
       if (functionName === 'get_app_visible_pools') {
         return { data: state.poolRows, error: null };
       }
@@ -1436,7 +1441,7 @@ describe('/api/account-gacha-data', () => {
     expect(res.statusCode).toBe(status);
     if (status === 409) {
       expect(res.body.code).toBe('pool_not_open');
-      expect(adminClient.__state.upsertCalls.some(call => call.table === 'history')).toBe(false);
+      expect(adminClient.__state.rpcCalls.some(call => call.functionName === 'save_file_history_rows')).toBe(false);
     } else expect(res.body.saved.history).toBe(1);
   });
 
@@ -1484,19 +1489,15 @@ describe('/api/account-gacha-data', () => {
       },
     });
 
-    const poolUpsert = adminClient.__state.upsertCalls.find((call) => call.table === 'pools');
-    const historyUpsert = adminClient.__state.upsertCalls.find((call) => call.table === 'history');
-    expect(poolUpsert).toMatchObject({
-      options: { onConflict: 'pool_id' },
-    });
-    expect(poolUpsert.rows[0]).toMatchObject({
+    const poolSave = adminClient.__state.rpcCalls.find(call => call.functionName === 'save_shared_pool_metadata');
+    const historySave = adminClient.__state.rpcCalls.find(call => call.functionName === 'save_file_history_rows');
+    expect(poolSave.params.p_user_id).toBe('user-1');
+    expect(poolSave.params.p_rows[0]).toMatchObject({
       user_id: 'user-1',
       pool_id: 'special_official_001',
     });
-    expect(historyUpsert).toMatchObject({
-      options: { onConflict: 'user_id,game_uid,server_scope,pool_id,seq_id' },
-    });
-    expect(historyUpsert.rows[0]).toMatchObject({
+    expect(historySave.params.p_user_id).toBe('user-1');
+    expect(historySave.params.p_rows[0]).toMatchObject({
       user_id: 'user-1',
       pool_id: 'special_official_001',
       character_id: 'char_official_001',
@@ -1532,7 +1533,7 @@ describe('/api/account-gacha-data', () => {
     expect(adminClient.__state.upsertCalls.some((call) => call.table === 'pools')).toBe(false);
   });
 
-  it('does not overwrite a global pool owned by another user', async () => {
+  it('allows metadata updates to a shared pool through the catalog write RPC', async () => {
     const adminClient = createAdminClient();
     adminClient.__state.poolRows = [
       {
@@ -1547,7 +1548,7 @@ describe('/api/account-gacha-data', () => {
         pools: [
           {
             id: 'official_pool_alias',
-            name: '恶意覆盖名称',
+            name: '公共卡池新名称',
             type: 'limited',
           },
         ],
@@ -1560,15 +1561,17 @@ describe('/api/account-gacha-data', () => {
     expect(res.statusCode).toBe(200);
     expect(res.body).toMatchObject({
       success: true,
-      saved: { pools: 0, history: 0 },
-      skipped: { pools: 1, history: 0 },
+      saved: { pools: 1, history: 0 },
+      skipped: { pools: 0, history: 0 },
     });
-    expect(adminClient.__state.upsertCalls.some((call) => call.table === 'pools')).toBe(false);
-    expect(adminClient.__state.updateCalls).toEqual([]);
+    expect(adminClient.rpc).toHaveBeenCalledWith('save_shared_pool_metadata', {
+      p_user_id: 'user-1', p_rows: [expect.objectContaining({ pool_id: 'special_official_001', name: '公共卡池新名称' })],
+    });
   });
 
-  it('skips cross-source duplicate history before saving', async () => {
+  it('returns the database receipt without scanning account history', async () => {
     const adminClient = createAdminClient();
+    adminClient.__state.historySaveReceipt = { inserted: 0, existing: 1, conflicts: 0 };
     adminClient.__state.dedupeRows = [
       {
         seq_id: '42',
@@ -1615,10 +1618,10 @@ describe('/api/account-gacha-data', () => {
         history: 1,
       },
     });
-    expect(adminClient.__state.upsertCalls.some((call) => call.table === 'history')).toBe(false);
+    expect(adminClient.__state.selectCalls.some(call => call.table === 'history')).toBe(false);
   });
 
-  it('skips legacy JSON duplicates even when existing rows have no game uid', async () => {
+  it('passes normalized UID and pool scope for existing records with legacy identities', async () => {
     const adminClient = createAdminClient();
     adminClient.__state.dedupeRows = [
       {
@@ -1660,14 +1663,16 @@ describe('/api/account-gacha-data', () => {
       success: true,
       saved: {
         pools: 0,
-        history: 0,
+        history: 1,
       },
       skipped: {
         pools: 0,
-        history: 1,
+        history: 0,
       },
     });
-    expect(adminClient.__state.upsertCalls.some((call) => call.table === 'history')).toBe(false);
+    expect(adminClient.rpc).toHaveBeenCalledWith('save_file_history_rows', expect.objectContaining({
+      p_rows: [expect.objectContaining({ game_uid: 'game-1', pool_id: 'special_official_001', seq_id: '42' })],
+    }));
   });
 
   it('keeps same-batch duplicate items when their seq ids differ', async () => {
@@ -1716,9 +1721,8 @@ describe('/api/account-gacha-data', () => {
         history: 0,
       },
     });
-    const historyUpsert = adminClient.__state.upsertCalls.find((call) => call.table === 'history');
-    expect(historyUpsert.rows).toHaveLength(2);
-    expect(historyUpsert.rows.map((row) => row.seq_id)).toEqual(['4201', '4202']);
+    const { params } = adminClient.__state.rpcCalls.find(call => call.functionName === 'save_file_history_rows');
+    expect(params.p_rows.map((row) => row.seq_id)).toEqual(['4201', '4202']);
   });
 
   it('resolves pool and character aliases through the authenticated endpoint', async () => {
@@ -1792,23 +1796,15 @@ describe('/api/account-gacha-data', () => {
       serverId: '2',
       region: 'intl',
     });
-    expect(adminClient.__state.updateCalls).toHaveLength(1);
-    expect(adminClient.__state.updateCalls[0]).toMatchObject({
-      table: 'history',
-      payload: {
-        server_id: '2',
-        region: 'intl',
-      },
-      filters: [
-        { op: 'eq', column: 'user_id', value: 'user-1' },
-        { op: 'eq', column: 'game_uid', value: 'game-1' },
-        { op: 'in', column: 'id', values: [101] },
-      ],
+    expect(adminClient.rpc).toHaveBeenCalledWith('update_history_server_label_atomic', {
+      p_user_id: 'user-1', p_game_uid: 'game-1', p_source_scope: '1', p_source_region: 'cn',
+      p_server_id: '2', p_region: 'intl', p_merge: false,
     });
   });
 
   it('deduplicates repeated history when merging split server labels', async () => {
     const adminClient = createAdminClient();
+    adminClient.__state.serverLabelReceipt = { updated: 0, deletedDuplicates: 1 };
     adminClient.__state.historyRows = [
       {
         id: 201,
@@ -1849,6 +1845,8 @@ describe('/api/account-gacha-data', () => {
       body: {
         action: 'updateServerLabel',
         gameUid: 'game-1',
+        currentServerId: '2',
+        currentRegion: 'intl',
         serverId: '3',
         region: 'intl',
         mergeGameUid: true,
@@ -1861,28 +1859,21 @@ describe('/api/account-gacha-data', () => {
     expect(res.statusCode).toBe(200);
     expect(res.body).toMatchObject({
       success: true,
-      updated: 1,
+      updated: 0,
       deletedDuplicates: 1,
       serverId: '3',
       region: 'intl',
       mergeGameUid: true,
     });
-    expect(adminClient.__state.updateCalls).toHaveLength(1);
-    expect(adminClient.__state.updateCalls[0].filters).toContainEqual({
-      op: 'in',
-      column: 'id',
-      values: [201],
+    expect(adminClient.rpc).toHaveBeenCalledWith('update_history_server_label_atomic', {
+      p_user_id: 'user-1', p_game_uid: 'game-1', p_source_scope: '2', p_source_region: 'intl',
+      p_server_id: '3', p_region: 'intl', p_merge: true,
     });
-    expect(adminClient.__state.deleteCalls).toHaveLength(1);
-    expect(adminClient.__state.deleteCalls[0].filters).toEqual([
-      { op: 'eq', column: 'user_id', value: 'user-1' },
-      { op: 'eq', column: 'game_uid', value: 'game-1' },
-      { op: 'in', column: 'id', values: [202] },
-    ]);
   });
 
-  it('updates server labels in small record id chunks to avoid long request URLs', async () => {
+  it('returns a large server-label update count from one transaction', async () => {
     const adminClient = createAdminClient();
+    adminClient.__state.serverLabelReceipt = { updated: 205, deletedDuplicates: 0 };
     adminClient.__state.historyRows = Array.from({ length: 205 }, (_, index) => ({
       id: index + 1,
       record_id: `record-${index + 1}`,
@@ -1903,6 +1894,8 @@ describe('/api/account-gacha-data', () => {
       body: {
         action: 'updateServerLabel',
         gameUid: 'game-1',
+        currentServerId: '2',
+        currentRegion: 'intl',
         serverId: '3',
         region: 'intl',
         mergeGameUid: true,
@@ -1918,10 +1911,8 @@ describe('/api/account-gacha-data', () => {
       updated: 205,
       deletedDuplicates: 0,
     });
-    expect(adminClient.__state.updateCalls).toHaveLength(3);
-    expect(
-      adminClient.__state.updateCalls.map((call) => call.filters.find((filter) => filter.op === 'in').values.length)
-    ).toEqual([100, 100, 5]);
+    expect(adminClient.__state.rpcCalls.filter(call => call.functionName === 'update_history_server_label_atomic')).toHaveLength(1);
+    expect(adminClient.__state.updateCalls).toEqual([]);
   });
 
   it('deletes only authenticated user records by record id', async () => {

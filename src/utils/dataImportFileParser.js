@@ -250,8 +250,13 @@ function getWorkbookSheets(entries) {
     .map((path, index) => ({ name: index === 0 ? '角色记录' : '武器记录', path }));
 }
 
-function normalizeXlsxTimestamp(value) {
+function normalizeXlsxTimestamp(value, date1904) {
   const text = normalizeText(value);
+  if (/^\d+(?:\.\d+)?$/.test(text)) {
+    const epoch = date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30);
+    const date = new Date(epoch + Math.round(Number(text) * 86400000) - 8 * 3600000);
+    return Number.isFinite(date.getTime()) ? date.toISOString() : '';
+  }
   const match = text.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/);
   if (match) {
     return `${match[1]}-${match[2]}-${match[3]}T${match[4]}:${match[5]}:${match[6] || '00'}+08:00`;
@@ -261,7 +266,7 @@ function normalizeXlsxTimestamp(value) {
 
 function inferPoolType(poolId, category) {
   const normalized = normalizeText(poolId).toLowerCase();
-  if (category === 'weapon' || normalized.startsWith('weaponbox') || normalized.startsWith('weponbox')) {
+  if (normalized.startsWith('weapon') || normalized.startsWith('weponbox')) {
     return 'weapon';
   }
   if (normalized.startsWith('standard')) {
@@ -273,7 +278,10 @@ function inferPoolType(poolId, category) {
   if (normalized.startsWith('extra') || normalized.startsWith('joint')) {
     return 'extra';
   }
-  return 'limited';
+  if (normalized.startsWith('special') || normalized.startsWith('limited_character')) {
+    return 'limited';
+  }
+  return category === 'weapon' ? 'weapon' : 'limited';
 }
 
 function getRowValue(rowObject, ...keys) {
@@ -289,7 +297,7 @@ function getRowValue(rowObject, ...keys) {
 const BHAOO_POOL_HEADERS = new Set(['卡池 ID', '卡池ID', 'poolId']);
 const BHAOO_ITEM_HEADERS = new Set(['名称', 'name', 'itemName']);
 
-function parseBhaooSheetRows(rows, category, account) {
+function parseBhaooSheetRows(rows, category, account, date1904, occurrences) {
   const [headerRow = [], ...dataRows] = rows;
   const headers = headerRow.map(normalizeText);
   const recognized = headers.some(header => BHAOO_POOL_HEADERS.has(header))
@@ -297,7 +305,7 @@ function parseBhaooSheetRows(rows, category, account) {
   const pools = new Map();
   const history = [];
 
-  dataRows.forEach((row, index) => {
+  dataRows.forEach((row) => {
     const rowObject = {};
     headers.forEach((header, headerIndex) => {
       rowObject[header] = row[headerIndex];
@@ -311,7 +319,13 @@ function parseBhaooSheetRows(rows, category, account) {
     }
 
     const seqId = getRowValue(rowObject, 'seqId', 'seq_id');
-    const recordId = seqId || `${category}:${poolId}:${index}`;
+    const timestamp = normalizeXlsxTimestamp(getRowValue(rowObject, '时间', 'timestamp'), date1904);
+    const isFree = parseCsvBoolean(getRowValue(rowObject, '是否为加急招募', 'isFree'));
+    const rarity = getRowValue(rowObject, '星级', 'rarity');
+    const signature = JSON.stringify([poolId, timestamp, itemName, rarity, isFree]);
+    const occurrence = (occurrences.get(signature) || 0) + 1;
+    occurrences.set(signature, occurrence);
+    const recordId = seqId || `xlsx:${signature}:${occurrence}`;
     const poolType = inferPoolType(poolId, category);
     pools.set(poolId, {
       id: poolId,
@@ -325,16 +339,16 @@ function parseBhaooSheetRows(rows, category, account) {
       record_id: recordId,
       poolId,
       pool_id: poolId,
-      rarity: getRowValue(rowObject, '星级', 'rarity'),
+      rarity,
       name: itemName,
       item_name: itemName,
-      timestamp: normalizeXlsxTimestamp(getRowValue(rowObject, '时间', 'timestamp')),
-      seqId,
-      seq_id: seqId,
+      timestamp,
+      seqId: recordId,
+      seq_id: recordId,
       isNew: parseCsvBoolean(getRowValue(rowObject, '是否 NEW', '是否NEW', 'isNew')),
       is_new: parseCsvBoolean(getRowValue(rowObject, '是否 NEW', '是否NEW', 'isNew')),
-      isFree: parseCsvBoolean(getRowValue(rowObject, '是否为加急招募', 'isFree')),
-      is_free: parseCsvBoolean(getRowValue(rowObject, '是否为加急招募', 'isFree')),
+      isFree,
+      is_free: isFree,
       gameUid: account.gameUid || null,
       game_uid: account.gameUid || null,
       nickName: account.nickName || null,
@@ -354,6 +368,7 @@ async function parseBhaooXlsxContent(content, options = {}) {
   }
 
   const entries = unzipXlsxEntries(content);
+  const date1904 = /\bdate1904\s*=\s*(["'])(?:1|true)\1/.test(decodeZipText(entries, 'xl/workbook.xml'));
   const sharedStrings = parseSharedStrings(decodeZipText(entries, 'xl/sharedStrings.xml'));
   const workbookSheets = getWorkbookSheets(entries);
   const parsedSheets = workbookSheets.map(sheet => ({ ...sheet, rows: parseSheetRows(decodeZipText(entries, sheet.path), sharedStrings) }));
@@ -361,7 +376,6 @@ async function parseBhaooXlsxContent(content, options = {}) {
   if (summarySheets.length) {
     const summaryRows = [];
     const uids = new Set();
-    const date1904 = /date1904="(?:1|true)"/.test(decodeZipText(entries, 'xl/workbook.xml'));
     for (const sheet of summarySheets) {
       const headerIndex = sheet.rows.findIndex(row => row.includes('抽取序列ID') && row.includes('获得内容'));
       for (const row of sheet.rows.slice(0, headerIndex)) {
@@ -372,11 +386,7 @@ async function parseBhaooXlsxContent(content, options = {}) {
       for (const row of sheet.rows.slice(headerIndex+1)) {
         const item = Object.fromEntries(headers.map((header, index) => [header, row[index] ?? '']));
         if (!normalizeText(item['获得内容']) && !normalizeText(item['卡池ID'])) throw new Error('高星摘要表存在无法识别的数据行，请核对表头及内容。');
-        const value = normalizeText(item['抽卡时间']);
-        const serial = Number(value);
-        const at = value && Number.isFinite(serial)
-          ? new Date((date1904 ? Date.UTC(1904,0,1) : Date.UTC(1899,11,30)) + Math.round(serial*86400000) - 8*3600000).toISOString()
-          : normalizeXlsxTimestamp(value);
+        const at = normalizeXlsxTimestamp(item['抽卡时间'], date1904);
         if (!at || !Number.isFinite(Date.parse(at))) throw new Error('高星摘要表的抽卡时间无效。');
         summaryRows.push({ ...item, timestamp: at });
       }
@@ -387,19 +397,15 @@ async function parseBhaooXlsxContent(content, options = {}) {
   const account = parseBhaooXlsxFileName(fileName);
   const poolMap = new Map();
   const history = [];
+  const occurrences = new Map();
   let recognizedSheetCount = 0;
 
-  workbookSheets.forEach((sheet, index) => {
+  parsedSheets.forEach((sheet, index) => {
     const sheetName = normalizeText(sheet.name).toLowerCase();
     const category = sheetName.includes('武器') || sheetName.includes('weapon') || index === 1
       ? 'weapon'
       : 'character';
-    const xml = decodeZipText(entries, sheet.path);
-    if (!xml) {
-      return;
-    }
-
-    const parsed = parseBhaooSheetRows(parseSheetRows(xml, sharedStrings), category, account);
+    const parsed = parseBhaooSheetRows(sheet.rows, category, account, date1904, occurrences);
     if (parsed.recognized) {
       recognizedSheetCount += 1;
     }

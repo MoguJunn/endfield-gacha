@@ -17,15 +17,21 @@ export function normalizeWorkbenchRecord(record = {}) {
   };
 }
 
-async function request(method, payload, query = '') {
+async function request(method, payload, query = '', { expectedOwnerId, signal } = {}) {
+  signal?.throwIfAborted();
   const token = await getSupabaseAccessToken({
     syncSiteSession: false,
     useSiteSessionCache: true,
     allowSiteSessionToken: false,
   }).catch(() => null);
+  signal?.throwIfAborted();
+  const params = new URLSearchParams(query);
+  if (expectedOwnerId) params.set('expectedOwnerId', expectedOwnerId);
+  query = params.size ? `?${params}` : '';
   const { response, data } = await fetchJsonWithTimeout(`${ENDPOINT}${query}`, {
     method,
     credentials: 'same-origin',
+    ...(signal ? { signal } : {}),
     headers: {
       Accept: 'application/json',
       ...(payload ? { 'Content-Type': 'application/json' } : {}),
@@ -44,20 +50,20 @@ async function request(method, payload, query = '') {
   return data;
 }
 
-export async function listWorkbenchEntries(scope) {
+export async function listWorkbenchEntries(scope, options) {
   const params = new URLSearchParams({ gameUid: scope.gameUid, serverScope: scope.serverScope });
-  const data = await request('GET', null, `?${params}`);
+  const data = await request('GET', null, `?${params}`, options);
   return (data?.entries || []).map(normalizeWorkbenchRecord);
 }
 
-export async function loadWorkbenchContext(scope) {
+export async function loadWorkbenchContext(scope, options) {
   const params = new URLSearchParams({ gameUid: scope.gameUid, serverScope: scope.serverScope, includeHistory: '1' });
-  const data = await request('GET', null, `?${params}`);
+  const data = await request('GET', null, `?${params}`, options);
   return { ...data, entries: (data.entries || []).map(normalizeWorkbenchRecord), history: data.history || [] };
 }
 
-export async function validateWorkbenchWorkspace(payload) {
-  return request('POST', { ...payload, mode: 'pool-workspace', action: 'validate' });
+export async function validateWorkbenchWorkspace(payload, options) {
+  return request('POST', { ...payload, mode: 'pool-workspace', action: 'validate' }, '', options);
 }
 
 export async function previewWorkbenchEntries(payload) {
@@ -65,8 +71,8 @@ export async function previewWorkbenchEntries(payload) {
   return data.preview;
 }
 
-export async function commitWorkbenchEntries(payload) {
-  const data = await request('POST', { ...payload, action: 'commit' });
+export async function commitWorkbenchEntries(payload, options) {
+  const data = await request('POST', { ...payload, action: 'commit' }, '', options);
   return data.result;
 }
 

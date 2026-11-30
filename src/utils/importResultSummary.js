@@ -272,11 +272,12 @@ export function buildImportResultSummary(input = {}, options = {}) {
     summary.newRecords,
     summary.savedRecords
   );
+  const conflictHistory = toNumber(summary.conflictHistory, 0);
   const duplicateHistory = toNumber(
     summary.duplicateHistory,
     summary.duplicateRecords,
     summary.duplicates,
-    Math.max(totalRecords - addedHistory, 0)
+    Math.max(totalRecords - addedHistory - conflictHistory, 0)
   );
   const skippedHistory = toNumber(summary.skippedHistory, summary.skippedRecords, duplicateHistory);
   const addedPools = toNumber(summary.addedPools, summary.newPools);
@@ -302,7 +303,7 @@ export function buildImportResultSummary(input = {}, options = {}) {
   );
   const importMode = toText(summary.importMode || summary.import_mode);
   const syncStatus = resolveSyncStatus(summary);
-  const partial = Boolean(summary.partial || partialPools.length > 0 || failedPools.length > 0 || syncStatus === 'partial' || syncStatus === 'failed');
+  const partial = Boolean(summary.partial || conflictHistory > 0 || partialPools.length > 0 || failedPools.length > 0 || syncStatus === 'partial' || syncStatus === 'failed');
   const actionHref = toText(summary.actionHref || options.actionHref || resolveImportResultActionHref(options.pathname));
   const latestRecordAt = getLatestRecordAt(summary);
 
@@ -314,6 +315,7 @@ export function buildImportResultSummary(input = {}, options = {}) {
     totalRecords,
     addedHistory,
     duplicateHistory,
+    conflictHistory,
     skippedHistory,
     addedPools,
     poolCount,
@@ -338,6 +340,7 @@ export function buildImportResultDiagnostic(summary) {
     totalRecords: summary.totalRecords,
     addedHistory: summary.addedHistory,
     duplicateHistory: summary.duplicateHistory,
+    conflictHistory: summary.conflictHistory,
     skippedHistory: summary.skippedHistory,
     addedPools: summary.addedPools,
     poolCount: summary.poolCount,
@@ -357,6 +360,9 @@ export function buildImportResultMessage(summary, locale = 'zh-CN') {
   const poolSegment = summary.addedPools
     ? (english ? `, added ${summary.addedPools} banner(s)` : `，新增 ${summary.addedPools} 个卡池`)
     : '';
+  const conflictSegment = summary.conflictHistory
+    ? (english ? `, kept original data for ${summary.conflictHistory} conflicting record(s)` : `，冲突 ${summary.conflictHistory} 条，已保留原记录`)
+    : '';
   const syncSegment = summary.syncStatus === 'synced'
     ? (english ? ' Synced to cloud.' : ' 已同步到云端。')
     : summary.syncStatus === 'failed'
@@ -369,6 +375,6 @@ export function buildImportResultMessage(summary, locale = 'zh-CN') {
     : '';
 
   return english
-    ? `Added ${summary.addedHistory} record(s), skipped ${summary.duplicateHistory} duplicate record(s)${poolSegment}.${accountSegment}${syncSegment}${partialSegment}`
-    : `新增 ${summary.addedHistory} 条记录，跳过 ${summary.duplicateHistory} 条重复记录${poolSegment}。${accountSegment}${syncSegment}${partialSegment}`;
+    ? `Added ${summary.addedHistory} record(s), skipped ${summary.duplicateHistory} duplicate record(s)${conflictSegment}${poolSegment}.${accountSegment}${syncSegment}${partialSegment}`
+    : `新增 ${summary.addedHistory} 条记录，跳过 ${summary.duplicateHistory} 条重复记录${conflictSegment}${poolSegment}。${accountSegment}${syncSegment}${partialSegment}`;
 }

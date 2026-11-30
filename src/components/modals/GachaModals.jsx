@@ -22,6 +22,7 @@ import { useUIStore, useAuthStore, useHistoryStore } from '../../stores';
 import { PRESET_POOLS } from '../../constants';
 import { buildUsernameHandle } from '../../utils/usernameValidation.js';
 import { useI18n } from '../../i18n/index.js';
+import useModalDialog from '../../hooks/useModalDialog.js';
 import { fetchAccountsList } from '../../utils/endfieldAuthChain.js';
 import { buildGameAccountServerTag, localizeGameAccountServerTag, normalizeGameAccountServerId } from '../../utils/gameAccountMetadata.js';
 import { buildPendingImportPreview, normalizeImportPreviewText } from './importPreviewUtils.js';
@@ -254,6 +255,7 @@ export default function GachaModals({
 
   const modalState = useUIStore((state) => state.modalState);
   const setModalState = useUIStore((state) => state.setModalState);
+  const recordDeleteDialog = useModalDialog(modalState.type === 'deleteItem');
 
   const history = useHistoryStore((state) => state.history);
   const [poolForm, setPoolForm] = useState(DEFAULT_POOL_FORM);
@@ -272,17 +274,18 @@ export default function GachaModals({
   const importPreview = useMemo(() => buildPendingImportPreview(pendingImport), [pendingImport]);
   const importProgress = pendingImport?.progress;
   const importBusy = Boolean(importProgress && importProgress.phase !== 'failed');
+  const confirmedImportAccount = pendingImport?.accountOverride;
   const canOverrideImportAccount = importPreview.accountCount <= 1;
   const importVerificationResult = useMemo(
     () => buildImportVerificationResult(importPreview.primaryAccount, importVerifyState.selectedAccount, t),
     [importPreview.primaryAccount, importVerifyState.selectedAccount, t]
   );
-  const importAccountReady = (!importPreview.accountServerMissing || ['1', '2', '3', 'bilibili'].includes(importAccountForm.serverId)) && (
+  const importAccountReady = Boolean(confirmedImportAccount) || ((!importPreview.accountServerMissing || ['1', '2', '3', 'bilibili'].includes(importAccountForm.serverId)) && (
     !pendingImport ||
     !canOverrideImportAccount ||
     (importManualAccountMode
       ? importAccountForm.gameUid.trim() && importAccountForm.nickName.trim()
-      : importVerificationResult.canImport));
+      : importVerificationResult.canImport)));
   const importDateRange = useMemo(
     () => formatImportDateRange(importPreview, formatDateTime, t),
     [formatDateTime, importPreview, t]
@@ -757,9 +760,10 @@ export default function GachaModals({
 
       {/* 删除单条记录确认 */}
       {modalState.type === 'deleteItem' && (
-        <div
-          className="app-modal-backdrop fixed inset-0 z-50 bg-black/50 backdrop-blur-sm animate-fade-in"
-          style={{ zIndex: 60 }}
+        <dialog ref={recordDeleteDialog}
+          aria-label={t('modals.deleteItem.title')}
+          className="app-modal-backdrop fixed inset-0 m-0 h-full max-h-none w-full max-w-none bg-black/50 backdrop-blur-sm [&:not([open])]:hidden"
+          onCancel={event => { event.preventDefault(); setModalState({ type: null, data: null }); }}
         >
           <div className="app-modal-panel bg-white dark:bg-zinc-900 rounded-none shadow-2xl w-full max-w-sm animate-scale-up">
             <div className="p-6 text-center">
@@ -786,7 +790,7 @@ export default function GachaModals({
               </button>
             </div>
           </div>
-        </div>
+        </dialog>
       )}
 
       {/* 删除整组确认 */}
@@ -967,7 +971,7 @@ export default function GachaModals({
                 </div>
               )}
 
-              {importPreview.accountServerMissing && (
+              {importPreview.accountServerMissing && !confirmedImportAccount && (
                 <label className="block border border-yellow-300 bg-yellow-50 p-4 text-sm dark:border-yellow-700 dark:bg-yellow-950/20">
                   {locale === 'en-US' ? 'Game server for this Excel' : '这份 Excel 对应的游戏区服'}
                   <select aria-label={locale === 'en-US' ? 'Excel game server' : 'Excel 游戏区服'} className="mt-2 block w-full border border-zinc-300 bg-white p-2 dark:border-zinc-700 dark:bg-zinc-900" value={importAccountForm.serverId || ''} onChange={event => setImportAccountForm(previous => ({ ...previous, serverId: event.target.value }))}>
@@ -1024,7 +1028,12 @@ export default function GachaModals({
                   </div>
                 </div>
 
-                {canOverrideImportAccount ? (
+                {confirmedImportAccount ? (
+                  <p className="mt-3 text-sm text-slate-700 dark:text-zinc-300">
+                    {locale === 'en-US' ? 'Continue with' : '继续导入至'} {confirmedImportAccount.nickName} · {confirmedImportAccount.gameUid}
+                    {confirmedImportAccount.serverId && ` · ${localizeGameAccountServerTag(buildGameAccountServerTag(confirmedImportAccount), locale)}`}
+                  </p>
+                ) : canOverrideImportAccount ? (
                   <>
                     <div className="mt-4 grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] md:items-stretch">
                       <div className="border border-zinc-200 dark:border-zinc-800 bg-white/80 dark:bg-zinc-950/60 px-3 py-2">
@@ -1119,7 +1128,7 @@ export default function GachaModals({
                 )}
               </div>
 
-              <ImportAccountScopeNotice accounts={canOverrideImportAccount ? [importAccountForm] : importPreview.accounts} />
+              <ImportAccountScopeNotice accounts={canOverrideImportAccount ? [confirmedImportAccount || importAccountForm] : importPreview.accounts} />
 
               <div className="grid md:grid-cols-2 gap-4">
                 <div className="border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 p-4">
@@ -1190,7 +1199,7 @@ export default function GachaModals({
                 {t('common.cancel')}
               </button>
               <button
-                onClick={() => confirmImport({ accountOverride: canOverrideImportAccount ? importAccountForm : null })}
+                onClick={() => confirmImport({ accountOverride: canOverrideImportAccount ? confirmedImportAccount || importAccountForm : null })}
                 disabled={syncing || importBusy || !importAccountReady}
                 className="px-4 py-2 text-sm font-bold text-white bg-blue-500 hover:bg-blue-600 disabled:bg-blue-300 disabled:cursor-not-allowed rounded-none shadow-sm transition-all flex items-center gap-2"
               >

@@ -1,5 +1,5 @@
 import { clampHistoryPity } from './historyRecordUtils.js';
-import { normalizeGameAccountMetadata } from './gameAccountMetadata.js';
+import { normalizeGameAccountMetadata, normalizeGameAccountServerId } from './gameAccountMetadata.js';
 import { detectImportFormat, prepareImportPayload } from './dataFormatRegistry.js';
 import { canonicalizeExtraPoolSubtype } from '../../shared/extraPoolSubtype.js';
 import { getRecordPoolVersion } from '../../shared/poolVersion.js';
@@ -223,8 +223,8 @@ function normalizeImportedHistoryRecord(record, context) {
     || (ownMetadata?.accountKey === ownMetadata?.gameUid && candidates.length === 1 ? candidates[0] : null);
   const metadata = normalizeGameAccountMetadata({ ...matchingAccount, ...recordMetadata });
   const recordId = normalizeRecordIdValue(
-    record?.id
-      ?? record?.record_id
+    record?.record_id
+      ?? record?.id
       ?? record?.seqId
       ?? record?.seq_id
   );
@@ -234,6 +234,7 @@ function normalizeImportedHistoryRecord(record, context) {
     .map(normalizeString).find(Boolean) || context.characterNames.get(characterId) || null;
   const timestamp = normalizeTimestamp(record?.timestamp || record?.created_at || record?.createdAt);
   const seqId = normalizeString(record?.seqId || record?.seq_id);
+  const importFreeStatusKnown = record?.importFreeStatusKnown ?? record?.import_free_status_known;
   const explicitIsStandard = normalizeBoolean(record?.isStandard ?? record?.is_standard);
   const poolVersion = getRecordPoolVersion(record);
   const rawPoolVersion = record?.poolVersion ?? record?.pool_version;
@@ -284,6 +285,7 @@ function normalizeImportedHistoryRecord(record, context) {
       rarity,
       isStandard,
       is_standard: isStandard,
+      targetStatusExplicit: Boolean((record.targetStatusExplicit ?? record.target_status_explicit) !== false && explicitIsStandard !== null),
       specialType: normalizeString(record?.specialType || record?.special_type),
       special_type: normalizeString(record?.specialType || record?.special_type),
       name: itemName,
@@ -299,7 +301,7 @@ function normalizeImportedHistoryRecord(record, context) {
       is_new: normalizeBoolean(record?.isNew ?? record?.is_new) === true,
       isFree: normalizeBoolean(record?.isFree ?? record?.is_free) === true,
       is_free: normalizeBoolean(record?.isFree ?? record?.is_free) === true,
-      ...(typeof record?.importFreeStatusKnown === 'boolean' ? { importFreeStatusKnown: record.importFreeStatusKnown } : {}),
+      ...(typeof importFreeStatusKnown === 'boolean' ? { importFreeStatusKnown } : {}),
       isInfoBook: normalizeBoolean(record?.isInfoBook ?? record?.is_info_book) === true,
       is_info_book: normalizeBoolean(record?.isInfoBook ?? record?.is_info_book) === true,
       gameUid: metadata?.gameUid || normalizeString(record?.gameUid || record?.game_uid),
@@ -328,20 +330,20 @@ export function getHistoryImportDedupKey(record) {
   const seqId = normalizeString(record?.seqId || record?.seq_id);
   const gameUid = normalizeString(record?.gameUid || record?.game_uid);
   const poolId = normalizeString(record?.poolId || record?.pool_id);
-  const serverScope = normalizeString(record?.serverScope || record?.server_scope);
-  const serverPrefix = serverScope ? `server:${serverScope}:` : '';
+  const serverScope = normalizeString(record?.serverScope || record?.server_scope)
+    || normalizeGameAccountServerId(record) || 'legacy';
+  const region = serverScope === 'legacy' && (!seqId || !gameUid) ? normalizeString(record?.region) : '';
+  const scope = [gameUid, serverScope, poolId, region];
   if (seqId) {
-    const accountPrefix = gameUid ? `uid:${gameUid}:` : '';
-    const poolPrefix = poolId ? `pool:${poolId}:` : '';
-    return `${serverPrefix}${accountPrefix}${poolPrefix}seq:${seqId}`;
+    return JSON.stringify([...scope, 'seq', seqId]);
   }
 
-  const recordId = normalizeRecordIdValue(record?.id ?? record?.record_id);
+  const recordId = normalizeRecordIdValue(record?.record_id ?? record?.id);
   if (recordId === null) {
     return null;
   }
 
-  return `${serverPrefix}${gameUid ? `uid:${gameUid}:id:${String(recordId)}` : `id:${String(recordId)}`}`;
+  return JSON.stringify([...scope, 'id', String(recordId)]);
 }
 
 export function validateAndNormalizeImportData(data, options = {}) {

@@ -29,7 +29,6 @@ export function usePoolOperations({
 
   const {
     savePoolToCloud,
-    deletePoolFromCloud,
     deletePoolHistoryFromCloud,
     deleteUserDataFromCloud,
     loadPublicPools
@@ -130,13 +129,23 @@ export function usePoolOperations({
     setModalState({ type: 'deletePool', data: pool });
   }, [setModalState]);
 
-  // 确认删除卡池（包括所有记录）
+  // 登录用户只清理本人在公共池中的记录。
   const confirmDeletePool = useCallback(async () => {
     const poolToDelete = modalState.data;
     if (!poolToDelete) return;
 
     const poolId = poolToDelete.id;
     const poolName = poolToDelete.name;
+
+    if (user) {
+      if (await deletePoolHistoryFromCloud(poolId)) {
+        if (useAuthStore.getState().user?.id !== user.id) return;
+        setHistory(prev => prev.filter(item => item.poolId !== poolId));
+        setModalState({ type: null, data: null });
+        showToast(`已清空你在「${poolName}」的抽卡记录`, 'success');
+      }
+      return;
+    }
 
     setHistory(prev => prev.filter(item => item.poolId !== poolId));
     setPools(prev => prev.filter(p => p.id !== poolId));
@@ -150,35 +159,23 @@ export function usePoolOperations({
 
     setModalState({ type: null, data: null });
 
-    if (user) {
-      const historySuccess = await deletePoolHistoryFromCloud(poolId);
-      const poolSuccess = await deletePoolFromCloud(poolId);
-
-      if (historySuccess && poolSuccess) {
-        showToast(`卡池「${poolName}」已删除并同步到云端`, 'success');
-      } else {
-        showToast(`卡池「${poolName}」已删除，但云端同步失败`, 'warning');
-      }
-    } else {
-      showToast(`卡池「${poolName}」已删除`, 'success');
-    }
-  }, [modalState.data, currentPoolId, poolsArray, user, setHistory, setPools, switchPool, setModalState, deletePoolHistoryFromCloud, deletePoolFromCloud, showToast]);
+    showToast(`卡池「${poolName}」已删除`, 'success');
+  }, [modalState.data, currentPoolId, poolsArray, user, setHistory, setPools, switchPool, setModalState, deletePoolHistoryFromCloud, showToast]);
 
   // 打开删除当前卡池数据确认弹窗
   const openDeleteConfirmModal = useCallback(() => {
     const currentPoolName = poolsArray.find(p => p.id === currentPoolId)?.name;
-    setModalState({ type: 'deleteConfirm', data: { poolName: currentPoolName } });
+    setModalState({ type: 'deleteConfirm', data: { poolName: currentPoolName, poolId: currentPoolId } });
   }, [poolsArray, currentPoolId, setModalState]);
 
   // 确认删除当前卡池数据
   const confirmDeleteData = useCallback(async () => {
-    setHistory(prev => prev.filter(item => item.poolId !== currentPoolId));
+    const poolId = modalState.data?.poolId || currentPoolId;
+    if (user && (!await deletePoolHistoryFromCloud(poolId) || useAuthStore.getState().user?.id !== user.id)) return false;
+    setHistory(prev => prev.filter(item => item.poolId !== poolId));
     setModalState({ type: null, data: null });
-
-    if (user) {
-      await deletePoolHistoryFromCloud(currentPoolId);
-    }
-  }, [currentPoolId, user, setHistory, setModalState, deletePoolHistoryFromCloud]);
+    return true;
+  }, [currentPoolId, modalState.data?.poolId, user, setHistory, setModalState, deletePoolHistoryFromCloud]);
 
   // 删除当前账号的所有卡池数据（设置页面使用）
   const deleteAllUserData = useCallback(async () => {
@@ -190,14 +187,12 @@ export function usePoolOperations({
         item?.user_id && item.user_id !== user.id
       ));
 
-      const refreshedPublicPools = await deleteUserDataFromCloud()
-        .then(() => loadPublicPools?.())
-        .catch((error) => {
-          throw error;
-        });
+      if (!await deleteUserDataFromCloud()) return false;
+      if (useAuthStore.getState().user?.id !== user.id) return false;
+      const refreshedPublicPools = await loadPublicPools?.().catch(() => null);
+      if (useAuthStore.getState().user?.id !== user.id) return false;
 
-      const fallbackPools = poolsArray.filter((pool) => pool?.user_id !== user.id);
-      const nextPools = Array.isArray(refreshedPublicPools) ? refreshedPublicPools : fallbackPools;
+      const nextPools = Array.isArray(refreshedPublicPools) ? refreshedPublicPools : poolsArray;
 
       setHistory(nextHistory);
       setPools(nextPools);
@@ -207,10 +202,12 @@ export function usePoolOperations({
       }
 
       showToast('我的抽卡数据已删除', 'success');
+      return true;
     } catch (error) {
-      showToast('删除失败: ' + error.message, 'error');
+      if (useAuthStore.getState().user?.id === user.id) showToast('删除失败: ' + error.message, 'error');
+      return false;
     } finally {
-      setSyncing(false);
+      if (useAuthStore.getState().user?.id === user.id) setSyncing(false);
     }
   }, [
     currentPoolId,
