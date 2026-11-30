@@ -92,6 +92,37 @@ function importOptions() {
 }
 
 describe('data import Excel parser', () => {
+  it('keeps 0.8.0 character and weapon reruns and resolves the role ID after a numeric nickname suffix', async () => {
+    const headers = ['时间', '名称', '星级', '卡池名', '卡池 ID', '是否 NEW', '是否为加急招募', 'seqId'];
+    const seqId = '90071992547409931';
+    const time = '2026-11-28 19:27:36';
+    const catalogPool = { id: 'joint_catalog_yvonne', name: '点绘（前瞻）', type: 'extra',
+      extra_subtype: 'reconstruction', extra_rule_profile: 'reconstruction_character_v1', extra_series_key: 'catalog-series' };
+    const content = zipSync({
+      'xl/worksheets/sheet1.xml': strToU8(sheetXml([headers, [time, '伊冯', 6, '点绘 #2', 'rerun_chr_yvonne', '是', '是', seqId]])),
+      'xl/worksheets/sheet2.xml': strToU8(sheetXml([headers, [time, '艺术暴君', 6, '点绘申领', 'rerun_wpn_yvonne', '否', '否', seqId]])),
+    });
+    const parsed = await parseImportFileContent(content, {
+      fileName: 'Endfield_Gacha_博士(123456)(1000000001)_20261129_123456 (1).xlsx',
+      existingPools: [catalogPool],
+    });
+    const validation = validateAndNormalizeImportData(parsed, { existingPools: [catalogPool] });
+
+    expect(validation.valid).toBe(true);
+    expect(validation.normalizedData).toMatchObject({
+      accountServerMissing: true,
+      accounts: [{ gameUid: '1000000001', nickName: '博士(123456)' }],
+      pools: [
+        { id: 'joint_catalog_yvonne', type: 'extra', extra_rule_profile: 'reconstruction_character_v1', extra_series_key: 'catalog-series' },
+        { id: 'rerun_wpn_yvonne', type: 'extra', extra_rule_profile: 'reconstruction_weapon_v1' },
+      ],
+      history: [
+        { poolId: 'joint_catalog_yvonne', seqId, isNew: true, isFree: true, timestamp: '2026-11-28T11:27:36.000Z' },
+        { poolId: 'rerun_wpn_yvonne', seqId, isNew: false, isFree: false, timestamp: '2026-11-28T11:27:36.000Z' },
+      ],
+    });
+  });
+
   it.each([[false, 46245.5], [true, 44783.5]])('keeps the same date and both identical rows across sheets for date1904=%s', async (date1904, serial) => {
     const sheet = strToU8(sheetXml([
       ['卡池 ID', '名称', '星级', '时间'],

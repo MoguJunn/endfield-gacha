@@ -1,4 +1,5 @@
 import { unzipSync } from 'fflate';
+import { resolveRerunPoolIdentity } from '../../shared/officialRerunPools.js';
 import { normalizeHelperSummaryExport } from './rescueImport.js';
 
 function normalizeText(value) {
@@ -90,8 +91,12 @@ function inferRoleIdFromUid(uid) {
 
 function parseBhaooXlsxFileName(fileName) {
   const baseName = normalizeText(fileName).split(/[\\/]/).pop() || '';
-  const match = baseName.match(/Endfield[_\s.-]*Gacha[_\s.-]*(.+?)\((\d{5,})\)/i)
-    || baseName.match(/(.+?)\((\d{5,})\).*\.xlsx$/i);
+  const label = baseName.replace(/^Endfield[_\s.-]*Gacha[_\s.-]*/i, '');
+  // The exporter appends the role ID to the nickname, then adds the file timestamp.
+  const withoutStamp = label.replace(/_\d{8}_\d{6}(?:\s*\(\d+\))?\.xlsx$/i, '');
+  const match = withoutStamp === label
+    ? label.match(/^(.*)\((\d{5,})\).*\.xlsx$/i)
+    : withoutStamp.match(/^(.*)\((\d{5,})\)$/);
   if (!match) {
     return { gameUid: '', nickName: '' };
   }
@@ -297,13 +302,16 @@ function getRowValue(rowObject, ...keys) {
 const BHAOO_POOL_HEADERS = new Set(['卡池 ID', '卡池ID', 'poolId']);
 const BHAOO_ITEM_HEADERS = new Set(['名称', 'name', 'itemName']);
 
-function parseBhaooSheetRows(rows, category, account, date1904, occurrences) {
+function parseBhaooSheetRows(rows, category, account, date1904, occurrences, catalog) {
   const [headerRow = [], ...dataRows] = rows;
   const headers = headerRow.map(normalizeText);
   const recognized = headers.some(header => BHAOO_POOL_HEADERS.has(header))
     && headers.some(header => BHAOO_ITEM_HEADERS.has(header));
   const pools = new Map();
+  const poolBySourceId = new Map();
   const history = [];
+
+  if (!recognized) return { pools: [], history, recognized };
 
   dataRows.forEach((row) => {
     const rowObject = {};
@@ -311,34 +319,40 @@ function parseBhaooSheetRows(rows, category, account, date1904, occurrences) {
       rowObject[header] = row[headerIndex];
     });
 
-    const poolId = getRowValue(rowObject, '卡池 ID', '卡池ID', 'poolId');
-    const poolName = getRowValue(rowObject, '卡池名', 'poolName') || poolId;
+    const sourcePoolId = getRowValue(rowObject, '卡池 ID', '卡池ID', 'poolId');
     const itemName = getRowValue(rowObject, '名称', 'name', 'itemName');
-    if (!poolId || !itemName) {
+    if (!sourcePoolId || !itemName) {
       return;
+    }
+
+    let pool = poolBySourceId.get(sourcePoolId);
+    if (!pool) {
+      const poolName = getRowValue(rowObject, '卡池名', 'poolName');
+      const existing = catalog.find(candidate => String(candidate.pool_id || candidate.id) === sourcePoolId);
+      pool = { id: sourcePoolId, pool_id: sourcePoolId, name: poolName || existing?.name || sourcePoolId,
+        type: inferPoolType(sourcePoolId, category) };
+      if (/^rerun_(?:chr|wpn)_/i.test(sourcePoolId)) {
+        const profile = /^rerun_wpn_/i.test(sourcePoolId) ? 'reconstruction_weapon_v1' : 'reconstruction_character_v1';
+        pool = resolveRerunPoolIdentity({ ...pool, name: existing?.name || pool.name, extra_rule_profile: profile }, catalog);
+        pool.id = pool.pool_id;
+      }
+      poolBySourceId.set(sourcePoolId, pool);
+      pools.set(pool.id, pool);
     }
 
     const seqId = getRowValue(rowObject, 'seqId', 'seq_id');
     const timestamp = normalizeXlsxTimestamp(getRowValue(rowObject, '时间', 'timestamp'), date1904);
     const isFree = parseCsvBoolean(getRowValue(rowObject, '是否为加急招募', 'isFree'));
     const rarity = getRowValue(rowObject, '星级', 'rarity');
-    const signature = JSON.stringify([poolId, timestamp, itemName, rarity, isFree]);
+    const signature = JSON.stringify([sourcePoolId, timestamp, itemName, rarity, isFree]);
     const occurrence = (occurrences.get(signature) || 0) + 1;
     occurrences.set(signature, occurrence);
     const recordId = seqId || `xlsx:${signature}:${occurrence}`;
-    const poolType = inferPoolType(poolId, category);
-    pools.set(poolId, {
-      id: poolId,
-      pool_id: poolId,
-      name: poolName,
-      type: poolType
-    });
-
     history.push({
       id: recordId,
       record_id: recordId,
-      poolId,
-      pool_id: poolId,
+      poolId: pool.id,
+      pool_id: pool.id,
       rarity,
       name: itemName,
       item_name: itemName,
@@ -362,7 +376,7 @@ function parseBhaooSheetRows(rows, category, account, date1904, occurrences) {
 }
 
 async function parseBhaooXlsxContent(content, options = {}) {
-  const { fileName = '' } = options;
+  const { fileName = '', existingPools = [] } = options;
   if (!isArrayBufferLike(content)) {
     throw new Error('Excel 导入需要读取二进制文件内容');
   }
@@ -402,10 +416,11 @@ async function parseBhaooXlsxContent(content, options = {}) {
 
   parsedSheets.forEach((sheet, index) => {
     const sheetName = normalizeText(sheet.name).toLowerCase();
-    const category = sheetName.includes('武器') || sheetName.includes('weapon') || index === 1
+    const namedCharacter = sheetName.includes('角色') || sheetName.includes('干员') || sheetName.includes('character');
+    const category = sheetName.includes('武器') || sheetName.includes('weapon') || (!namedCharacter && index === 1)
       ? 'weapon'
       : 'character';
-    const parsed = parseBhaooSheetRows(sheet.rows, category, account, date1904, occurrences);
+    const parsed = parseBhaooSheetRows(sheet.rows, category, account, date1904, occurrences, existingPools);
     if (parsed.recognized) {
       recognizedSheetCount += 1;
     }
@@ -421,6 +436,8 @@ async function parseBhaooXlsxContent(content, options = {}) {
     formatId: 'bhaoo_endfield_gacha_xlsx',
     schemaVersion: '3.0.0',
     exportTime: new Date().toISOString(),
+    accountInfoMissing: !account.gameUid,
+    accountServerMissing: true,
     accounts: account.gameUid ? [{
       gameUid: account.gameUid,
       nickName: account.nickName || account.gameUid,

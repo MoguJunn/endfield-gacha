@@ -325,7 +325,7 @@ export default function GachaModals({
         nickName: primaryAccount?.nickName || '',
         serverId: primaryAccount?.serverId || '',
       });
-      setImportManualAccountMode(pendingImport.data?.sourceFormatId === 'endfield_helper_summary_xlsx');
+      setImportManualAccountMode(pendingImport.data?.accountServerMissing === true);
       setShowImportAccountVerifyModal(false);
       setImportVerifyState({
         source: 'cn',
