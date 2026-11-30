@@ -86,6 +86,8 @@ describe('usePoolStats', () => {
         timestamp: '2026-04-15T10:04:00.000Z',
         seqId: '5',
         specialType: 'gift',
+        isStandard: false,
+        targetStatusExplicit: true,
       },
     ];
 

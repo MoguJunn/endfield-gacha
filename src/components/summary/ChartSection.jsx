@@ -3,6 +3,7 @@ import { PieChart, Pie, Cell, Tooltip as RechartsTooltip, Legend } from 'rechart
 import { Cloud } from 'lucide-react';
 import { DistributionAreaChart, RainbowGradientDefs } from '../charts';
 import { useI18n } from '../../i18n/index.js';
+import { buildRarityChartLabels } from '../../utils/rarityChartLabels.js';
 
 const PIE_LABEL_MIN_PERCENT = 0.05;
 const PIE_LABEL_RADIAN = Math.PI / 180;
@@ -64,6 +65,7 @@ const ChartSection = ({ title, subtitle, color, data, isGlobal, tooltipStyle, is
   const tt = (key, fallback, params = {}) => t(key, params, fallback);
   // 检查是否有详细图表数据
   const hasChartData = data?.chartData && data.chartData.length > 0;
+  const labels = buildRarityChartLabels(data?.chartData || [], formatNumber);
   const hasDistribution = data?.distribution && data.distribution.length > 0;
   const hasDetailedData = hasChartData || hasDistribution;
 
@@ -131,8 +133,7 @@ const ChartSection = ({ title, subtitle, color, data, isGlobal, tooltipStyle, is
                   cy="45%"
                   innerRadius={mobile ? 26 : 32}
                   outerRadius={mobile ? 58 : 72}
-                  paddingAngle={2}
-                  dataKey="displayValue"
+                  dataKey="value"
                   isAnimationActive={false}
                   labelLine={false}
                   label={renderPiePercentLabel(isDark)}
@@ -147,9 +148,8 @@ const ChartSection = ({ title, subtitle, color, data, isGlobal, tooltipStyle, is
                   labelStyle={{ color: isDark ? '#a1a1aa' : '#71717a' }}
                   formatter={(value, name, props) => {
                     const originalValue = props.payload.value;
-                    const total = data.chartData.reduce((sum, d) => sum + d.value, 0);
                     return [
-                      `${formatNumber(originalValue)} ${tt('summary.metric.itemsUnit', '个')} (${total > 0 ? (originalValue/total*100).toFixed(1) : 0}%)`,
+                      `${formatNumber(originalValue)} ${tt('summary.metric.itemsUnit', '个')} (${labels.share(originalValue)})`,
                       name
                     ];
                   }}
@@ -161,10 +161,7 @@ const ChartSection = ({ title, subtitle, color, data, isGlobal, tooltipStyle, is
                     fontSize: mobile ? '9px' : '11px',
                     color: isDark ? '#a1a1aa' : '#71717a'
                   }}
-                  formatter={(value) => {
-                    const item = data.chartData.find(d => d.name === value);
-                    return `${value} (${formatNumber(item?.value || 0)})`;
-                  }}
+                  formatter={labels.legend}
                 />
               </PieChart>
             </div>

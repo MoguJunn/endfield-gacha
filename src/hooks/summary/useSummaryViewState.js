@@ -13,34 +13,12 @@ function generateChartDataFromCounts(counts, labels) {
   const rawData = [
     { key: 'six-limited', name: labels.sixLimited, value: counts[6] || counts['6'] || 0, color: RARITY_CONFIG[6].color },
     { key: 'six-standard', name: labels.sixStandard, value: counts['6_std'] || 0, color: RARITY_CONFIG['6_std'].color },
+    { key: 'six-unknown', name: labels.sixUnknown, value: counts['6_unknown'] || 0, color: '#92929e' },
     { key: 'five', name: labels.fiveStar, value: counts[5] || counts['5'] || 0, color: RARITY_CONFIG[5].color },
     { key: 'four', name: labels.fourStar, value: counts[4] || counts['4'] || 0, color: RARITY_CONFIG[4].color }
   ].filter(item => item.value > 0);
 
-  const totalValue = rawData.reduce((sum, item) => sum + item.value, 0);
-
-  return rawData.map(item => {
-    const currentPercent = totalValue > 0 ? (item.value / totalValue) * 100 : 0;
-    let minPercent = 0;
-
-    if (item.key.startsWith('six')) {
-      minPercent = 15;
-    } else if (item.key === 'five') {
-      minPercent = 20;
-    }
-
-    if (currentPercent < minPercent && totalValue > 0) {
-      return {
-        ...item,
-        displayValue: Math.ceil(totalValue * minPercent / 100)
-      };
-    }
-
-    return {
-      ...item,
-      displayValue: item.value
-    };
-  });
+  return rawData;
 }
 
 function mergeDistributions(...sources) {
@@ -97,7 +75,7 @@ export function useSummaryViewState({
   scheduledSummary,
   initialPoolTypeFilter = 'all'
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const tt = useCallback((key, fallback, params = {}) => t(key, params, fallback), [t]);
   const [dataSource, setDataSourceState] = useState(() => lockedDataSource || initialDataSource);
   const [poolTypeFilter, setPoolTypeFilter] = useState(() => initialPoolTypeFilter);
@@ -123,9 +101,10 @@ export function useSummaryViewState({
   const chartLabels = useMemo(() => ({
     sixLimited: tt('summary.chart.sixLimited', '6★ (限定)'),
     sixStandard: tt('summary.chart.sixStandard', '6★ (常驻)'),
+    sixUnknown: locale === 'en-US' ? '6★ (Unclassified)' : '6★ (待定)',
     fiveStar: tt('summary.chart.fiveStar', '5★'),
     fourStar: tt('summary.chart.fourStar', '4★')
-  }), [tt]);
+  }), [locale, tt]);
   const isGlobalSource = dataSource === 'global';
 
   const { characterRanking, rankingLoading, userRanking, userRankingLoading } = useRankingData(dataSource, user, globalStats?.meta?.fetchedAt);
@@ -220,7 +199,8 @@ export function useSummaryViewState({
       total: typeData.total,
       sixStar: typeData.six ?? typeData.sixStar,
       sixStarLimited: typeData.limitedSix ?? typeData.sixStarLimited ?? typeData.counts?.[6],
-      sixStarStandard: typeData.counts?.['6_std'] ?? typeData.sixStarStandard,
+      sixStarStandard: typeData.offTargetSix ?? typeData.counts?.['6_std'] ?? typeData.sixStarStandard,
+      sixStarUnknown: typeData.counts?.['6_unknown'] || 0,
       avgPity: getAveragePity(typeData),
       avgPityExcludingFree,
       avgPityUp: typeData.avgPityTarget || typeData.avgPityUp || null,
@@ -295,6 +275,7 @@ export function useSummaryViewState({
     const characterCounts = {
       6: (extraCounts[6] || 0) + (limitedCounts[6] || 0) + (standardCounts[6] || 0),
       '6_std': (extraCounts['6_std'] || 0) + (limitedCounts['6_std'] || 0) + (standardCounts['6_std'] || 0),
+      '6_unknown': (extraCounts['6_unknown'] || 0) + (limitedCounts['6_unknown'] || 0) + (standardCounts['6_unknown'] || 0),
       5: (extraCounts[5] || 0) + (limitedCounts[5] || 0) + (standardCounts[5] || 0),
       4: (extraCounts[4] || 0) + (limitedCounts[4] || 0) + (standardCounts[4] || 0)
     };

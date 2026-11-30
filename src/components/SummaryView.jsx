@@ -365,7 +365,8 @@ function PoolBreakdownLine({ colorClass, label, total, avg, withFreeAvg, formatC
   );
 }
 
-function OverviewSinglePool({ currentStats, formatCount, formatPercent, tt }) {
+function OverviewSinglePool({ currentStats, poolTypeFilter, formatCount, formatPercent, tt }) {
+  const classifiedSixStars = Number(currentStats.sixStarLimited || 0) + Number(currentStats.sixStarStandard || 0);
   return (
     <div className="grid grid-cols-[repeat(auto-fit,minmax(11rem,1fr))] gap-4">
       <MetricCard label={tt('summary.metric.totalPulls', '总抽数')} value={formatCount(currentStats.total || 0)} />
@@ -389,16 +390,16 @@ function OverviewSinglePool({ currentStats, formatCount, formatPercent, tt }) {
           tone="text-emerald-600 dark:text-emerald-400"
         />
       )}
-      <MetricCard
+      {(poolTypeFilter !== 'standard') && <MetricCard
         label={tt('summary.metric.targetVsOff', '不歪/歪')}
         value={`${formatCount(currentStats.sixStarLimited || 0)} / ${formatCount(currentStats.sixStarStandard || 0)}`}
         hint={`${tt('summary.metric.targetRate', '不歪率')}: ${
-          currentStats.sixStar > 0
-            ? formatPercent(((currentStats.sixStarLimited || 0) / currentStats.sixStar) * 100)
-            : formatPercent(0)
-        }`}
+          classifiedSixStars > 0
+            ? formatPercent(((currentStats.sixStarLimited || 0) / classifiedSixStars) * 100)
+            : '—'
+        }${currentStats.sixStarUnknown ? ` · ${tt('summary.metric.unclassified', '待定')}: ${formatCount(currentStats.sixStarUnknown)}` : ''}`}
         tone="text-slate-800 dark:text-white"
-      />
+      />}
     </div>
   );
 }
@@ -475,6 +476,7 @@ function SummaryOverviewContent({
           ) : (
             <OverviewSinglePool
               currentStats={currentStats}
+              poolTypeFilter={poolTypeFilter}
               formatCount={formatCount}
               formatPercent={formatPercent}
               tt={tt}

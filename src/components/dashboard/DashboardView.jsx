@@ -1505,7 +1505,7 @@ const DashboardView = ({ showToast }) => {
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <StatBox
                       title={t('dashboard.overview.targetSixStarRate')}
-                      value={`${splitOverviewStats.character.winRate}%`}
+                      value={splitOverviewStats.character.winRateTotalCount > 0 ? `${splitOverviewStats.character.winRate}%` : '—'}
                       subValue={`${splitOverviewStats.character.winRateTargetCount || 0}/${splitOverviewStats.character.winRateTotalCount || 0}`}
                       colorClass="text-green-600 dark:text-green-400"
                       icon={TrendingUp}
@@ -1579,7 +1579,7 @@ const DashboardView = ({ showToast }) => {
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <StatBox
                       title={t('dashboard.overview.upSixStarRate')}
-                      value={`${splitOverviewStats.weapon.winRate}%`}
+                      value={splitOverviewStats.weapon.winRateTotalCount > 0 ? `${splitOverviewStats.weapon.winRate}%` : '—'}
                       subValue={`${splitOverviewStats.weapon.winRateTargetCount || 0}/${splitOverviewStats.weapon.winRateTotalCount || 0}`}
                       colorClass="text-green-600 dark:text-green-400"
                       icon={TrendingUp}
@@ -1690,8 +1690,9 @@ const DashboardView = ({ showToast }) => {
                             : t('dashboard.empty.noSixStarData');
                         }
                         if (isGroupMode) {
-                          return `${t('dashboard.analysis.winRate')} ${stats.winRate}%`;
+                          return `${t('dashboard.analysis.winRate')} ${stats.sixStarCount > 0 ? `${stats.winRate}%` : '—'}`;
                         }
+                        if (!stats.sixStarCount) return t('dashboard.empty.noSixStarData');
                         return t('dashboard.overview.ratio', { percent: formatPercentValue(stats.winRate) });
                       })()}
                       colorClass={
@@ -1757,7 +1758,7 @@ const DashboardView = ({ showToast }) => {
                     title={
                       isAllPoolsOverview ? t('dashboard.overview.targetSixStarRate') : t('dashboard.analysis.winRate')
                     }
-                    value={`${stats.winRate}%`}
+                    value={stats.sixStarCount > 0 ? `${stats.winRate}%` : '—'}
                     subValue={`${stats.upSixStarCount || 0}/${stats.sixStarCount || 0}`}
                     colorClass="text-green-600 dark:text-green-400"
                     icon={TrendingUp}

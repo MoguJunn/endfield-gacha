@@ -5,11 +5,12 @@ import { annotateInfoBookPulls } from './historyInfoBook.js';
 import { classifyGameAccountRegionBucket } from './gameAccountMetadata.js';
 import { resolvePoolCapabilities } from './poolCapabilities.js';
 import { prepareStatisticsContinuity } from './statisticsContinuity.js';
+import { buildCatalogIndex, buildRecordReferences } from './scopedLegacyStatistics.js';
 import {
   buildOneTimeTargetGuaranteeState,
   buildScopedPaidHistoryTimeline,
+  classifyHistorySixStarTarget,
   getPoolSeriesStateKey,
-  isTargetSixStarHistoryRecord,
 } from './poolScopedHistory.js';
 
 const PITY_LIMITS = {
@@ -31,22 +32,12 @@ function generatePieData(counts) {
   const rawData = [
     { name: '6星(限定)', value: counts[6], color: RARITY_CONFIG[6].color },
     { name: '6星(常驻)', value: counts['6_std'], color: RARITY_CONFIG['6_std'].color },
+    { name: '6星(待定)', value: counts['6_unknown'], color: '#92929e' },
     { name: '5星', value: counts[5], color: RARITY_CONFIG[5].color },
     { name: '4星', value: counts[4], color: RARITY_CONFIG[4].color },
   ].filter((item) => item.value > 0);
 
-  const totalValue = rawData.reduce((sum, d) => sum + d.value, 0);
-  return rawData.map((item) => {
-    const currentPercent = totalValue > 0 ? (item.value / totalValue) * 100 : 0;
-    let minPercent = 0;
-    if (item.name.includes('6星')) minPercent = 15;
-    else if (item.name.includes('5星')) minPercent = 20;
-
-    if (currentPercent < minPercent && totalValue > 0) {
-      return { ...item, displayValue: Math.ceil((totalValue * minPercent) / 100) };
-    }
-    return { ...item, displayValue: item.value };
-  });
+  return rawData.map(item => ({ ...item, displayValue: item.value }));
 }
 
 function buildDistFromBuckets(buckets, hardPityLimit) {
@@ -154,20 +145,11 @@ export function buildSummaryStats({ history, pools, user, characters = [], audie
     });
   });
 
-  const normalizedMyHistory = annotatedMyHistory.map((h) => {
-    const pool = poolMap.get(String(getHistoryPoolId(h) || ''));
-    if (!pool) return h;
-
-    const capabilities = resolvePoolCapabilities(pool);
-    const isStd =
-      Number(h?.rarity) === 6
-        ? capabilities.targetMode === 'none'
-          ? capabilities.basePoolType === 'standard' || (h.isStandard ?? h.is_standard ?? false)
-          : !isTargetSixStarHistoryRecord(h, pool)
-        : (h.isStandard ?? h.is_standard ?? false);
-
-    return { ...h, isStandard: isStd };
-  });
+  const normalizedMyHistory = annotatedMyHistory;
+  const catalogIndex = buildCatalogIndex(characters);
+  const classify = (row, pool, capabilities) => classifyHistorySixStarTarget(
+    row, pool, buildRecordReferences(row, capabilities, catalogIndex) || undefined, capabilities
+  );
 
   const data = {
     total: 0,
@@ -268,16 +250,12 @@ export function buildSummaryStats({ history, pools, user, characters = [], audie
 
     const r = item.rarity;
     if (r === 6) {
-      const isTargetSixStar = sourcePool
-        ? isTargetSixStarHistoryRecord(item, sourcePool)
-        : capabilities.targetMode !== 'none' && !item?.isStandard;
-      if (!isTargetSixStar) {
-        data.counts['6_std']++;
-        typeData.counts['6_std']++;
-      } else {
-        data.counts[6]++;
-        typeData.counts[6]++;
-      }
+      const targetStatus = classify(item, sourcePool || { type: rawType }, capabilities);
+      const isTargetSixStar = targetStatus === 'target';
+      const rarityKey = isTargetSixStar ? 6 : targetStatus === 'unknown' ? '6_unknown' : '6_std';
+      data.counts[rarityKey] = (data.counts[rarityKey] || 0) + 1;
+      typeData.counts[rarityKey] = (typeData.counts[rarityKey] || 0) + 1;
+      if (targetStatus === 'offTarget') typeData.offTargetSix = (typeData.offTargetSix || 0) + 1;
       data.sixStar++;
       typeData.six++;
       if (isTargetSixStar && typeData.limitedSix !== undefined) {
@@ -285,12 +263,9 @@ export function buildSummaryStats({ history, pools, user, characters = [], audie
       }
       if (entityData) {
         entityData.six++;
-        if (isTargetSixStar) {
-          entityData.counts[6]++;
-          entityData.limitedSix++;
-        } else {
-          entityData.counts['6_std']++;
-        }
+        entityData.counts[rarityKey] = (entityData.counts[rarityKey] || 0) + 1;
+        if (isTargetSixStar) entityData.limitedSix++;
+        if (targetStatus === 'offTarget') entityData.offTargetSix = (entityData.offTargetSix || 0) + 1;
       }
     } else if (r === 5) {
       data.fiveStar++;
@@ -392,7 +367,8 @@ export function buildSummaryStats({ history, pools, user, characters = [], audie
           unknownInheritedIntervalCount++; tempCounter = 0; continue;
         }
         if (pull.statisticsContinuity?.interrupted) tempCounter = pull.statisticsContinuity.sixStarPity;
-        const isUp = isTargetSixStarHistoryRecord(pull, sourcePool);
+        const targetStatus = classify(pull, sourcePool, capabilities);
+        const isUp = targetStatus === 'target';
         const recordKey = pull?.id || pull?.record_id;
         const isSpark = recordKey != null && guaranteedRecordKeys.has(String(recordKey));
 
@@ -425,10 +401,10 @@ export function buildSummaryStats({ history, pools, user, characters = [], audie
           entityPitySums[entityType].count++;
           entityBuckets[entityType].pityList.push({
             count: tempCounter,
-            isStandard: !isUp,
+            isStandard: targetStatus === 'unknown' ? null : !isUp,
             isFree: false,
             isSpark,
-            isTargetCapable: capabilities.targetMode !== 'none',
+            isTargetCapable: targetStatus === 'target' || targetStatus === 'offTarget',
           });
           if (isUp) entityUpCounts[entityType]++;
         }
@@ -447,7 +423,7 @@ export function buildSummaryStats({ history, pools, user, characters = [], audie
 
         data.byType[pullType].pityList.push({
           count: tempCounter,
-          isStandard: !isUp,
+          isStandard: targetStatus === 'unknown' ? null : !isUp,
           isFree: false,
           isSpark,
         });
@@ -508,6 +484,7 @@ export function buildSummaryStats({ history, pools, user, characters = [], audie
   data.chartData = generatePieData(data.counts);
 
   ['extra', 'limited', 'weapon', 'standard'].forEach((t) => {
+    data.byType[t].offTargetSix ??= 0;
     data.byType[t].distribution = buildDistFromBuckets(typeDistBuckets[t], typePityLimits[t] || PITY_LIMITS[t]);
     data.byType[t].chartData = generatePieData(data.byType[t].counts);
     if (typePitySums[t].count > 0) {
@@ -556,6 +533,7 @@ export function buildSummaryStats({ history, pools, user, characters = [], audie
     total: entityBuckets.character.total,
     six: entityBuckets.character.six,
     limitedSix: entityBuckets.character.limitedSix,
+    offTargetSix: entityBuckets.character.offTargetSix || 0,
     counts: characterCounts,
     pityList: characterPityList,
     pityListExcludingFree: characterPityListExcludingFree,
@@ -580,6 +558,7 @@ export function buildSummaryStats({ history, pools, user, characters = [], audie
     total: entityBuckets.weapon.total,
     six: entityBuckets.weapon.six,
     limitedSix: entityBuckets.weapon.limitedSix,
+    offTargetSix: entityBuckets.weapon.offTargetSix || 0,
     counts: entityBuckets.weapon.counts,
     pityList: entityBuckets.weapon.pityList,
     distribution: buildDistFromBuckets(entityDistBuckets.weapon, entityPityLimits.weapon || PITY_LIMITS.weapon),

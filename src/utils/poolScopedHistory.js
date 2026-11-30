@@ -1,5 +1,6 @@
 import { compareHistoryTimelineAsc } from './historyTimelineSort.js';
 import { resolvePoolCapabilities } from './poolCapabilities.js';
+import { statisticsTargetReferences } from '../../shared/statisticsScopes.js';
 
 function normalizeText(value) {
   return value == null ? '' : String(value).trim();
@@ -202,6 +203,7 @@ export function isTargetSixStarHistoryRecord(record, pool) {
   if (!capabilities.isResolved || capabilities.targetMode === 'none') {
     return false;
   }
+  if (record.analysisTargetStatus !== undefined) return record.analysisTargetStatus === 'target';
   if (capabilities.targetMode === 'four-target-equal') {
     return true;
   }
@@ -363,3 +365,33 @@ export default {
   isPaidHistoryPull,
   isTargetSixStarHistoryRecord,
 };
+
+export function classifyHistorySixStarTarget(record, pool, references, capabilities = resolvePoolCapabilities(pool), targetReferences = statisticsTargetReferences(pool)) {
+  if (Number(record?.rarity) !== 6) return null;
+  if (!capabilities.isResolved) return 'unknown';
+  if (capabilities.targetMode === 'none') return null;
+
+  const targets = targetReferences.map(value => value.toLowerCase());
+  const id = record.character_id ?? record.characterId ?? record.item_id ?? record.itemId;
+  const name = record.character_name || record.characterName || record.item_name || record.itemName || record.name;
+  const names = (references ?? [id || name])
+    .map(value => normalizeText(value).toLowerCase()).filter(Boolean);
+  if (names.some(name => targets.includes(name))) return 'target';
+
+  const standard = record.isStandard ?? record.is_standard;
+  const explicit = record.targetStatusExplicit ?? record.target_status_explicit;
+  if ((explicit === true || (explicit == null && standard === true)) && typeof standard === 'boolean') {
+    return standard ? 'offTarget' : 'target';
+  }
+  if (references?.length && targets.length) return 'offTarget';
+  return 'unknown';
+}
+
+export function hasHistoryTargetEvidence(record) {
+  if (record.analysisTargetStatus !== undefined) return record.analysisTargetStatus === 'target' || record.analysisTargetStatus === 'offTarget';
+  if ((record.targetStatusExplicit ?? record.target_status_explicit) !== false
+    && typeof (record.isStandard ?? record.is_standard) === 'boolean') return true;
+  return [record.character_id, record.characterId, record.item_id, record.itemId,
+    record.character_name, record.characterName, record.item_name, record.itemName, record.name]
+    .some(value => Boolean(normalizeText(value)));
+}

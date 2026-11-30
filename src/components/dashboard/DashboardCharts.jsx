@@ -10,6 +10,7 @@ import {
 } from 'recharts';
 import { DistributionAreaChart, RainbowGradientDefs } from '../charts/index.js';
 import { useI18n } from '../../i18n/index.js';
+import { buildRarityChartLabels } from '../../utils/rarityChartLabels.js';
 
 const PIE_LABEL_MIN_PERCENT = 0.05;
 const PIE_LABEL_RADIAN = Math.PI / 180;
@@ -66,10 +67,11 @@ function ChartCard({ title, icon, children }) {
 }
 
 export default function DashboardCharts({ groups, isDark, tooltipStyle }) {
-  const { t } = useI18n();
+  const { t, formatNumber } = useI18n();
 
   return (Array.isArray(groups) ? groups : []).flatMap((group) => {
     const chartData = Array.isArray(group.chartData) ? group.chartData : [];
+    const labels = buildRarityChartLabels(chartData, formatNumber);
     const total = Number(group.total || 0);
     const distributionTitle = group.title
       ? t('dashboard.chart.distributionGroup', { name: group.title })
@@ -94,8 +96,7 @@ export default function DashboardCharts({ groups, isDark, tooltipStyle }) {
                 cy="50%"
                 innerRadius={44}
                 outerRadius={82}
-                paddingAngle={2}
-                dataKey="displayValue"
+                dataKey="value"
                 isAnimationActive={false}
                 labelLine={false}
                 label={renderPiePercentLabel(isDark)}
@@ -106,7 +107,7 @@ export default function DashboardCharts({ groups, isDark, tooltipStyle }) {
               </Pie>
               <RechartsTooltip
                 formatter={(_value, name, props) => [
-                  `${props.payload.value} (${((props.payload.value / total) * 100).toFixed(1)}%)`,
+                  `${props.payload.value} (${labels.share(props.payload.value)})`,
                   name,
                 ]}
                 contentStyle={tooltipStyle}
@@ -115,8 +116,8 @@ export default function DashboardCharts({ groups, isDark, tooltipStyle }) {
               <Legend
                 verticalAlign="bottom"
                 iconSize={8}
-                formatter={(value) => (
-                  <span className="ml-1 text-xs text-slate-500 dark:text-zinc-400">{value}</span>
+                formatter={(value, entry) => (
+                  <span className="ml-1 text-xs text-slate-500 dark:text-zinc-400">{labels.legend(value, entry)}</span>
                 )}
               />
             </PieChart>

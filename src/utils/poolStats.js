@@ -13,6 +13,7 @@ import {
   buildScopedFreeHistoryTimeline,
   buildScopedPaidHistoryTimeline,
   calculatePaidTimelinePity,
+  hasHistoryTargetEvidence,
 } from './poolScopedHistory.js';
 import { calculateCurrentProbability } from './validators.js';
 
@@ -92,19 +93,20 @@ function isLimitedCharacterOffrate(pull, resolveCharacter) {
 }
 
 function isTargetSixStarPull(pull, capabilities) {
-  if (!isTargetCapablePool(capabilities)) {
+  if (!isTargetCapablePool(capabilities) || !hasHistoryTargetEvidence(pull)) {
     return false;
   }
+  if (pull.analysisTargetStatus !== undefined) return pull.analysisTargetStatus === 'target';
 
   return capabilities.targetMode === 'four-target-equal' || !pull.isStandard;
 }
 
 function isLimitedSixStarPull(pull, capabilities, resolveCharacter) {
-  if (!isLimitedCharacterPool(capabilities)) {
+  if (!isLimitedCharacterPool(capabilities) || !hasHistoryTargetEvidence(pull)) {
     return false;
   }
 
-  if (capabilities.targetMode === 'four-target-equal' || !pull.isStandard) {
+  if (isTargetSixStarPull(pull, capabilities)) {
     return true;
   }
 
@@ -268,7 +270,9 @@ export function buildPoolStats({
     const pullCapabilities = getPullCapabilities(pull);
 
     if (r === 6) {
-      if (isTargetSixStarPull(pull, pullCapabilities)) {
+      if (isTargetCapablePool(pullCapabilities) && !hasHistoryTargetEvidence(pull)) {
+        counts['6_unknown'] = (counts['6_unknown'] || 0) + 1;
+      } else if (isTargetSixStarPull(pull, pullCapabilities)) {
         counts[6]++;
       } else {
         counts['6_std']++;
@@ -300,7 +304,7 @@ export function buildPoolStats({
         quotaLedger,
       });
 
-  const totalSixStar = counts[6] + counts['6_std'];
+  const totalSixStar = counts[6] + counts['6_std'] + (counts['6_unknown'] || 0);
   const validSixStar = totalSixStar;
   const sixStarSources = {
     gifted: 0,
@@ -308,10 +312,13 @@ export function buildPoolStats({
     giftedOffrate: 0,
     guaranteed: 0,
   };
+  const giftedSixStarNames = { target: [], offrate: [] };
   normalizedCurrentPoolHistory.forEach((pull) => {
     if (Number(pull.rarity) !== 6 || !isGiftPull(pull)) return;
+    const isTarget = isTargetSixStarPull(pull, getPullCapabilities(pull));
     sixStarSources.gifted++;
-    sixStarSources[isTargetSixStarPull(pull, getPullCapabilities(pull)) ? 'giftedTarget' : 'giftedOffrate']++;
+    sixStarSources[isTarget ? 'giftedTarget' : 'giftedOffrate']++;
+    giftedSixStarNames[isTarget ? 'target' : 'offrate'].push(pull.character_name || pull.name || pull.item_name || null);
   });
 
   let realLimited = 0;
@@ -321,6 +328,7 @@ export function buildPoolStats({
   normalizedCurrentPoolHistory.forEach((pull) => {
     if (pull.rarity === 6 && !isGiftPull(pull) && !isFreePull(pull)) {
       const pullCapabilities = getPullCapabilities(pull);
+      if (!isTargetCapablePool(pullCapabilities) || !hasHistoryTargetEvidence(pull)) return;
       if ((pullCapabilities.targetMode === 'single-up' && isGuaranteedPull(pull))
         || isExcludedFromWinRate(pull, pullCapabilities, winRateGuaranteeKeys)) {
         sixStarSources.guaranteed++;
@@ -489,22 +497,12 @@ export function buildPoolStats({
       color: RARITY_CONFIG['6_std'].color,
       originalValue: counts['6_std'],
     },
+    { name: '6星(待定)', kind: 'unknown-six', value: counts['6_unknown'], color: '#92929e' },
     { name: '5星', kind: 'five-star', value: counts[5], color: RARITY_CONFIG[5].color, originalValue: counts[5] },
     { name: '4星', kind: 'four-star', value: counts[4], color: RARITY_CONFIG[4].color, originalValue: counts[4] },
   ].filter((item) => item.value > 0);
 
-  const chartData = rawChartData.map((item) => {
-    const totalValue = rawChartData.reduce((sum, d) => sum + d.value, 0);
-    const currentPercent = totalValue > 0 ? (item.value / totalValue) * 100 : 0;
-    let minPercent = 0;
-    if (item.name.includes('6星')) minPercent = 15;
-    else if (item.name.includes('5星')) minPercent = 20;
-
-    if (currentPercent < minPercent && totalValue > 0) {
-      return { ...item, displayValue: Math.ceil((totalValue * minPercent) / 100) };
-    }
-    return { ...item, displayValue: item.value };
-  });
+  const chartData = rawChartData.map(item => ({ ...item, displayValue: item.value }));
 
   const hardPityLimit = Number(currentPoolCapabilities.rules?.sixStarPity || 80);
   const distributionData = [];
@@ -551,6 +549,7 @@ export function buildPoolStats({
     totalSixStar,
     validSixStar,
     sixStarSources,
+    giftedSixStarNames,
     winRate,
     sixStarCount: realTotalSix,
     upSixStarCount: realLimited,

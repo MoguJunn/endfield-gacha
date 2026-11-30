@@ -48,6 +48,12 @@ export function isInfoBookHistoryPull(item) {
   return item?.isInfoBook === true || item?.is_info_book === true;
 }
 
+export function getHistoryDrawMethod(item) {
+  if (isGiftHistoryPull(item)) return 'gift';
+  if (isFreeHistoryPull(item)) return 'free';
+  return isInfoBookHistoryPull(item) ? 'info_book' : 'normal';
+}
+
 function isPaidHistoryPull(item) {
   return !isGiftHistoryPull(item) && !isFreeHistoryPull(item);
 }

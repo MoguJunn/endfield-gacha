@@ -15,6 +15,7 @@ const HISTORY_FIELDS = [
   'pool_version',
   'rarity',
   'is_standard',
+  'target_status_explicit',
   'special_type',
   'item_name',
   'timestamp',

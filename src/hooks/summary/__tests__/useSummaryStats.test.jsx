@@ -11,6 +11,8 @@ const { fixtureCharacters } = vi.hoisted(() => ({
     { id: 'char-levantin', name: '莱万汀', rarity: 6, type: 'character', is_limited: true },
     { id: 'char-standard', name: '常驻六星A', rarity: 6, type: 'character', is_limited: false },
     { id: 'char-five', name: '五星A', rarity: 5, type: 'character', is_limited: false },
+    { id: 'char-off-target', name: '常驻角色', rarity: 6, type: 'character', is_limited: false },
+    { id: 'weapon-standard', name: '常驻武器', rarity: 6, type: 'weapon', is_limited: false },
   ],
 }));
 
@@ -29,7 +31,8 @@ const user = { id: 'user-1' };
 const pools = [
   { id: 'pool-limited-old', type: 'limited', up_character: '洛茜', start_time: '2026-01-01T00:00:00.000Z' },
   { id: 'pool-limited-new', type: 'limited_character', up_character: '莱万汀', start_time: '2026-02-01T00:00:00.000Z' },
-  { id: 'pool-extra', type: 'extra', extra_rule_profile: 'brilliance_festival_v1' },
+  { id: 'pool-extra', type: 'extra', extra_rule_profile: 'brilliance_festival_v1',
+    featured_characters: ['附加六星A', '附加六星B', '附加六星C', '附加六星D'] },
   { id: 'pool-weapon', type: 'limited_weapon', up_character: '专武' },
   { id: 'pool-standard', type: 'standard' },
 ];

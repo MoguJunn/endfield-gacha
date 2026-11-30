@@ -9,6 +9,7 @@ import {
   buildPaidTimelinePityMap,
   buildScopedPaidHistoryTimeline,
   getHistoryRecordKey,
+  hasHistoryTargetEvidence,
   isTargetSixStarHistoryRecord,
 } from './poolScopedHistory.js';
 
@@ -93,6 +94,7 @@ function createBucketAccumulator() {
     counts: { 6: 0, '6_std': 0, 5: 0, 4: 0 },
     totalSixStar: 0,
     sixStarSources: { gifted: 0, giftedTarget: 0, giftedOffrate: 0, guaranteed: 0 },
+    giftedSixStarNames: { target: [], offrate: [] },
     winRate: '0.0',
     avgPullCost: { 6: '0', '6_all': '0', '6_limited': '0', '6_with_spark': '0', 5: '0' },
     chartData: [],
@@ -101,26 +103,16 @@ function createBucketAccumulator() {
   };
 }
 
-function toChartData(counts, includeTargetSix) {
+export function buildOverviewRarityChart(counts, includeTargetSix = true) {
   const rawChartData = [
     ...(includeTargetSix ? [{ name: '6星(目标)', kind: 'target-six', value: counts[6], color: RARITY_CONFIG[6].color }] : []),
     { name: '6星(常驻/偏移)', kind: 'offrate-six', value: counts['6_std'], color: RARITY_CONFIG['6_std'].color },
+    { name: '6星(待定)', kind: 'unknown-six', value: counts['6_unknown'], color: '#92929e' },
     { name: '5星', kind: 'five-star', value: counts[5], color: RARITY_CONFIG[5].color },
     { name: '4星', kind: 'four-star', value: counts[4], color: RARITY_CONFIG[4].color }
   ].filter((item) => item.value > 0);
 
-  return rawChartData.map((item) => {
-    const totalValue = rawChartData.reduce((sum, entry) => sum + entry.value, 0);
-    const currentPercent = totalValue > 0 ? (item.value / totalValue) * 100 : 0;
-    let minPercent = 0;
-    if (item.name.includes('6星')) minPercent = 15;
-    else if (item.name.includes('5星')) minPercent = 20;
-
-    if (currentPercent < minPercent && totalValue > 0) {
-      return { ...item, displayValue: Math.ceil((totalValue * minPercent) / 100) };
-    }
-    return { ...item, displayValue: item.value };
-  });
+  return rawChartData.map(item => ({ ...item, displayValue: item.value }));
 }
 
 function buildDistributionData(sixStarPulls, hardPityLimit) {
@@ -241,8 +233,10 @@ export function buildDashboardOverviewSplitStats({
       const isFree = item?.isFree === true || item?.is_free === true;
       if (isGift) {
         if (Number(item.rarity) === 6) {
+          const isTarget = isTargetSixStarHistoryRecord(item, sourcePool);
           bucket.sixStarSources.gifted++;
-          bucket.sixStarSources[isTargetSixStarHistoryRecord(item, sourcePool) ? 'giftedTarget' : 'giftedOffrate']++;
+          bucket.sixStarSources[isTarget ? 'giftedTarget' : 'giftedOffrate']++;
+          bucket.giftedSixStarNames[isTarget ? 'target' : 'offrate'].push(item.character_name || item.name || item.item_name || null);
         }
         return;
       }
@@ -272,11 +266,14 @@ export function buildDashboardOverviewSplitStats({
       const rarity = Number(item?.rarity) || 0;
 
       if (rarity >= 6) {
-        const isTargetSixStar = isTargetSixStarHistoryRecord(item, sourcePool);
-        const isLimitedSixStar = isLimitedCharacterScope(capabilities)
+        const unknownTarget = isTargetScope(capabilities) && !hasHistoryTargetEvidence(item);
+        const isTargetSixStar = !unknownTarget && isTargetSixStarHistoryRecord(item, sourcePool);
+        const isLimitedSixStar = !unknownTarget && isLimitedCharacterScope(capabilities)
           && (isTargetSixStar || isLimitedCharacterOffrate(item, resolveCharacter));
 
-        if (isTargetSixStar) {
+        if (unknownTarget) {
+          bucket.counts['6_unknown'] = (bucket.counts['6_unknown'] || 0) + 1;
+        } else if (isTargetSixStar) {
           bucket.counts[6] += 1;
         } else {
           bucket.counts['6_std'] += 1;
@@ -286,13 +283,13 @@ export function buildDashboardOverviewSplitStats({
           bucket._arsenalGainCounts[isTargetSixStar ? 6 : '6_std'] += 1;
         }
 
-        if (!isExcludedFromWinRate(item, capabilities, winRateGuaranteeKeys)) {
-          bucket._winRateTotalCount += 1;
-          if (isTargetSixStar) {
-            bucket._winRateTargetCount += 1;
+        if (isTargetScope(capabilities) && !unknownTarget && !isFree) {
+          if (isExcludedFromWinRate(item, capabilities, winRateGuaranteeKeys)) {
+            bucket.sixStarSources.guaranteed++;
+          } else {
+            bucket._winRateTotalCount += 1;
+            if (isTargetSixStar) bucket._winRateTargetCount += 1;
           }
-        } else {
-          bucket.sixStarSources.guaranteed++;
         }
 
         bucket._allSixStarPulls.push({
@@ -327,7 +324,7 @@ export function buildDashboardOverviewSplitStats({
       ...bucket._pityLimits
     );
 
-    bucket.totalSixStar = bucket.counts[6] + bucket.counts['6_std'];
+    bucket.totalSixStar = bucket.counts[6] + bucket.counts['6_std'] + (bucket.counts['6_unknown'] || 0);
     bucket.winRate = bucket._winRateTotalCount > 0
       ? ((bucket._winRateTargetCount / bucket._winRateTotalCount) * 100).toFixed(1)
       : '0.0';
@@ -347,7 +344,7 @@ export function buildDashboardOverviewSplitStats({
       5: avgFiveStar
     };
 
-    bucket.chartData = toChartData(bucket.counts, true);
+    bucket.chartData = buildOverviewRarityChart(bucket.counts);
 
     const pullCounts = bucket._allSixStarPulls.map((e) => e.count);
     bucket.pityStats = {

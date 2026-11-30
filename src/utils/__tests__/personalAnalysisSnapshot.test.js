@@ -42,6 +42,39 @@ function assertNoMapOrSet(value, seen = new WeakSet()) {
 }
 
 describe('buildPersonalAnalysisSnapshots', () => {
+  it('keeps unresolved IDs and supplemental rarity counts consistent across personal views', () => {
+    const pool = { id: 'special_audit', type: 'limited', up_character: '目标' };
+    const characters = [{ id: 'known', name: '目标', type: 'character', rarity: 6 }];
+    const history = [
+      createPull({ id: 'unresolved', poolId: pool.id, rarity: 6, character_id: 'absent', character_name: '目标',
+        is_standard: false, target_status_explicit: false }),
+      createPull({ id: 'explicit', poolId: pool.id, rarity: 6, character_id: 'another', character_name: null,
+        is_standard: false, target_status_explicit: true }),
+    ];
+    const workbenchEntries = [{ entryId: 'new-range', user_id: USER_ID, game_uid: 'game-1', server_scope: '1',
+      kind: 'pool-summary', poolId: pool.id, timePrecision: 'range', values: { drawMethod: 'normal',
+        rangeStart: '2026-02-01T00:00:00Z', rangeEnd: '2026-03-01T00:00:00Z', totalPulls: 9, fourStarCount: 9 } }];
+    const { owner, scopes } = buildPersonalAnalysisSnapshots({ history, pools: [pool], characters, workbenchEntries, userId: USER_ID });
+    expect(owner.summary.counts).toMatchObject({ 6: 1, '6_unknown': 1, 4: 9 });
+    const { dashboard, recentSixStars } = scopes[0].payload;
+    expect(recentSixStars.find(item => item.id === 'unresolved').targetStatus).toBe('unknown');
+    expect(recentSixStars.find(item => item.id === 'explicit').targetStatus).toBe('target');
+    for (const stats of [dashboard.views[pool.id].excludeFree.stats, dashboard.views.__group_all.excludeFree.splitOverviewStats.character]) {
+      expect(stats).toMatchObject({ totalSixStar: 2, counts: { 6: 1, '6_unknown': 1, 4: 9 } });
+      expect(Object.fromEntries(stats.chartData.map(item => [item.kind, item.value]))).toEqual({ 'target-six': 1, 'unknown-six': 1, 'four-star': 9 });
+    }
+  });
+  it('keeps a six star with no item identity or explicit target flag out of both dashboard target samples', () => {
+    const pool = { id: 'limited', type: 'limited', up_character: 'Target' };
+    const history = [createPull({ id: 'unknown-six', poolId: pool.id, rarity: 6,
+      character_name: null, is_standard: false, target_status_explicit: false })];
+    const { scopes } = buildPersonalAnalysisSnapshots({ history, pools: [pool], userId: USER_ID });
+    const { views } = scopes[0].payload.dashboard;
+    expect(views.limited.excludeFree.stats).toMatchObject({ totalSixStar: 1, sixStarCount: 0, counts: { 6: 0, '6_unknown': 1 } });
+    expect(views.__group_all.excludeFree.splitOverviewStats.character).toMatchObject({
+      totalSixStar: 1, winRateTotalCount: 0, counts: { 6: 0, '6_unknown': 1 },
+    });
+  });
   it('keeps recorded gifts separate from pulled six stars in serialized pool and overview snapshots', () => {
     const history = [
       createPull({ id: 'up', poolId: 'limited', rarity: 6, character_name: 'Target', is_standard: false }),
@@ -510,8 +543,10 @@ describe('buildPersonalAnalysisSnapshots', () => {
     expect(recent).toHaveLength(6);
     expect(recent[0].id).toBe('six-7');
     expect(recent[0].poolVersion).toBe(2);
+    expect(recent[0]).toMatchObject({ targetStatus: null, drawMethod: 'normal', pity: 1 });
     expect(Object.keys(recent[0]).sort()).toEqual([
       'character_id',
+      'drawMethod',
       'id',
       'isStandard',
       'name',
@@ -519,6 +554,7 @@ describe('buildPersonalAnalysisSnapshots', () => {
       'poolId',
       'poolVersion',
       'rarity',
+      'targetStatus',
       'timestamp',
     ]);
   });

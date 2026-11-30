@@ -4,6 +4,7 @@ import { annotateInfoBookPulls, isGiftHistoryPull, isInfoBookHistoryPull } from 
 import { resolvePoolCapabilities } from './poolCapabilities.js';
 import {
   buildScopedPaidHistoryTimeline,
+  classifyHistorySixStarTarget,
   getHistoryPoolId,
   getPoolRecordId,
   getPoolSeriesStateKey,
@@ -84,7 +85,7 @@ export function buildCatalogIndex(catalog = []) {
       const rawId = readHistoryRawItemId(record);
       if (rawId) {
         const item = itemsById.get(rawId);
-        if (!item || Number(item.rarity) !== Number(record.rarity)) return null;
+        if (!item || (item.rarity != null && Number(item.rarity) !== Number(record.rarity))) return null;
         return !entityType || !item.type || item.type === entityType ? rawId : null;
       }
       const folded = foldName(readHistoryRecordName(record));
@@ -102,7 +103,7 @@ export function buildCatalogIndex(catalog = []) {
  * 记录侧目标引用与 statisticsItemCategory 完全一致：只使用目录解析出的规范 id、
  * 规范名称与别名，绝不使用历史里可能被打过的 character_name 文本。
  */
-function buildRecordReferences(record, capabilities, catalogIndex) {
+export function buildRecordReferences(record, capabilities, catalogIndex) {
   const itemId = catalogIndex.resolveRecordId(record);
   if (!itemId) {
     return null;
@@ -127,24 +128,6 @@ function resolveCopyIdentity(record, catalogIndex, entityType = null) {
   }
   const folded = foldName(readHistoryRecordName(record));
   return folded ? { key: `name:${folded}`, item: null } : { key: null, item: null };
-}
-
-/**
- * 目标分类复用 shared/statisticsScopes.js 的 exact 目标引用，避免与
- * statisticsItemCategory 出现两份规则。目标未配置或记录无法识别时返回
- * 'unknown'（待分类），只有两边都能精确对应才给出 target/offTarget；
- * 返回 null 表示该卡池不区分目标。
- */
-function classifySixStarTarget(record, capabilities, targetReferences, catalogIndex) {
-  if (!capabilities?.isResolved || capabilities.targetMode === 'none') {
-    return null;
-  }
-
-  const references = buildRecordReferences(record, capabilities, catalogIndex);
-  if (!references || !targetReferences.length) {
-    return 'unknown';
-  }
-  return references.some((reference) => targetReferences.includes(reference)) ? 'target' : 'offTarget';
 }
 
 function addQuota(summary, addition) {
@@ -348,7 +331,9 @@ export function prepareScopedLegacyStatistics({ history = [], pools = [], charac
   for (const original of history) {
     const account = storedAccountKey(original);
     const rawPoolId = String(getHistoryPoolId(original) ?? '');
-    const recordKey = String(original.record_id ?? original.id ?? '');
+    const sequence = String(original.seqId ?? original.seq_id ?? '');
+    const sourceId = String(original.record_id ?? original.id ?? '');
+    const recordKey = sourceId ? JSON.stringify([rawPoolId, sequence ? 'seq' : 'id', sequence || sourceId]) : '';
     const timelineMs = getHistoryTimelineTimestampMs(original);
     const pool = poolLookup.get(rawPoolId);
     const canonicalPoolId = pool ? String(getPoolRecordId(pool)) : null;
@@ -426,7 +411,8 @@ export function prepareScopedLegacyStatistics({ history = [], pools = [], charac
         contribution.regularTotal += 1;
         if (row.rarity === 6) {
           contribution.sixStarCount += 1;
-          const classification = classifySixStarTarget(row, capabilities, targetReferences, catalogIndex);
+          const references = buildRecordReferences(row, capabilities, catalogIndex) || [];
+          const classification = classifyHistorySixStarTarget(row, pool, references, capabilities, targetReferences);
           if (classification === 'target') {
             contribution.targetCount += 1;
           } else if (classification === 'offTarget') {
@@ -508,7 +494,8 @@ export function prepareScopedLegacyStatistics({ history = [], pools = [], charac
           interval: row.statisticsContinuity?.interrupted ? row.statisticsContinuity.sixStarPity : interval,
           unknown: row.statisticsContinuity?.sixStarKnown === false,
           isBucketLead,
-          classification: classifySixStarTarget(row, capabilities, targetReferences, catalogIndex),
+          classification: classifyHistorySixStarTarget(row, pool,
+            buildRecordReferences(row, capabilities, catalogIndex) || [], capabilities, targetReferences),
         });
         interval = 0;
         isBucketLead = false;

@@ -17,6 +17,12 @@ import { isGameAccountSelectionMatch, localizeGameAccountServerTag } from '../..
 import { filterHistoryForEffectiveGameUid, resolveEffectiveGameUid } from '../../utils/accountScopeUtils.js';
 import { useHorizontalWheelScroll } from '../../hooks/useHorizontalWheelScroll.js';
 import { resolvePoolCapabilities } from '../../utils/poolCapabilities.js';
+import { characterCache } from '../../utils/characterUtils.js';
+import { annotateInfoBookPulls, getHistoryDrawMethod } from '../../utils/historyInfoBook.js';
+import { compareHistoryTimelineAsc } from '../../utils/historyTimelineSort.js';
+import { buildPaidTimelinePityMap, buildScopedPaidHistoryTimeline, classifyHistorySixStarTarget, getHistoryPoolId } from '../../utils/poolScopedHistory.js';
+import { buildCatalogIndex, buildRecordReferences } from '../../utils/scopedLegacyStatistics.js';
+import { buildSinglePoolTimelineSection } from '../../utils/poolTimelineView.js';
 import PersonalLuckOverview from '../../components/dashboard/PersonalLuckOverview.jsx';
 
 function getFreshnessToneClasses(tone) {
@@ -32,66 +38,39 @@ function getFreshnessToneClasses(tone) {
   }
 }
 
-function normalizePoolType(type) {
-  if (type === 'extra') return 'extra';
-  if (type === 'limited_character') return 'limited';
-  if (type === 'limited_weapon') return 'weapon';
-  if (type === 'beginner') return 'standard';
-  return type || 'standard';
-}
-
-function isFreeHistoryPull(item) {
-  return item?.isFree === true || item?.is_free === true;
-}
-
-function isGiftHistoryPull(item) {
-  return item?.specialType === 'gift' || item?.special_type === 'gift';
-}
-
-function buildRecentSixStars({ history, poolTypeMap, poolNameMap, locale, t }) {
-  const sortedHistory = [...history].sort((left, right) => {
-    const timeDifference =
-      new Date(left.timestamp || left.created_at || 0).getTime() -
-      new Date(right.timestamp || right.created_at || 0).getTime();
-    if (timeDifference !== 0) {
-      return timeDifference;
-    }
-    return String(left.id || '').localeCompare(String(right.id || ''));
-  });
-  const pityByType = { extra: 0, limited: 0, weapon: 0, standard: 0 };
-  const result = [];
-
-  sortedHistory.forEach((item) => {
-    const poolId = item.poolId || item.pool_id;
-    const bucket = poolTypeMap.get(poolId) || normalizePoolType(item.poolType || item.pool_type);
-    const isFree = isFreeHistoryPull(item);
-    const isGift = isGiftHistoryPull(item);
-    if (!isFree && !isGift) {
-      pityByType[bucket] = (pityByType[bucket] || 0) + 1;
-    }
-
-    if (Number(item.rarity) !== 6) {
-      return;
-    }
-
-    result.push({
-      id: item.id || `${poolId || 'unknown'}-${item.timestamp || item.created_at || 'time'}`,
-      name: localizeHistoryItemName(item, { locale, fallback: t('common.unknown') }),
-      isUp: !(item.isStandard ?? item.is_standard ?? false),
-      pulls:
-        item.pity ??
-        item.pity_count ??
-        item.pityCount ??
-        (isFree ? t('dashboard.timeline.badge.free', {}, '免费') : String(pityByType[bucket] || 0)),
-      date: item.timestamp || item.created_at,
-      pool: poolNameMap.get(poolId) || t('common.unknown'),
+function buildRecentSixStars({ history, pools, poolById, locale, t }) {
+  const annotated = annotateInfoBookPulls(history, pools);
+  const recent = annotated.filter(item => Number(item.rarity) === 6).sort(compareHistoryTimelineAsc).slice(-6).reverse();
+  if (!recent.length) return [];
+  const catalog = buildCatalogIndex(characterCache.getAll());
+  const acquisitions = new Map();
+  for (const poolId of new Set(recent.map(getHistoryPoolId))) {
+    const pool = poolById.get(poolId);
+    if (!pool) continue;
+    const paid = buildScopedPaidHistoryTimeline({ history: annotated, pools, pool });
+    const section = buildSinglePoolTimelineSection({
+      pool, locale,
+      history: annotated.filter(row => getHistoryPoolId(row) === poolId),
+      crossPoolPityMap: buildPaidTimelinePityMap(paid),
     });
-    pityByType[bucket] = 0;
+    acquisitions.set(poolId, new Map(section?.acquisitions.map(item => [String(item.id), item])));
+  }
+  return recent.map(item => {
+    const poolId = getHistoryPoolId(item);
+    const pool = poolById.get(poolId);
+    const capabilities = resolvePoolCapabilities(pool);
+    const id = item.id ?? item.record_id;
+    const acquisition = acquisitions.get(poolId)?.get(String(id));
+    return {
+      id,
+      name: localizeHistoryItemName(item, { locale, fallback: t('common.unknown') }),
+      targetStatus: classifyHistorySixStarTarget(item, pool, buildRecordReferences(item, capabilities, catalog), capabilities),
+      drawMethod: acquisition?.drawMethod ?? getHistoryDrawMethod(item),
+      pulls: acquisition?.intervalPulls ?? '—',
+      date: item.timestamp || item.created_at,
+      pool: pool ? localizePoolName(pool, { locale }) : t('common.unknown'),
+    };
   });
-
-  return result
-    .sort((left, right) => new Date(right.date || 0).getTime() - new Date(left.date || 0).getTime())
-    .slice(0, 6);
 }
 
 export default function MobileOverviewView() {
@@ -149,38 +128,28 @@ export default function MobileOverviewView() {
     () => accounts.find((account) => isGameAccountSelectionMatch(account, effectiveGameUid)) || accounts[0] || null,
     [accounts, effectiveGameUid]
   );
-  const poolNameMap = useMemo(
-    () => new Map((Array.isArray(pools) ? pools : []).map((pool) => [pool.id, localizePoolName(pool, { locale })])),
-    [locale, pools]
-  );
-  const poolTypeMap = useMemo(
-    () =>
-      new Map(
-        (Array.isArray(pools) ? pools : []).map((pool) => {
-          const capabilities = resolvePoolCapabilities(pool);
-          return [pool.id, capabilities.isResolved ? capabilities.basePoolType : normalizePoolType(pool.type)];
-        })
-      ),
-    [pools]
-  );
+  const poolById = useMemo(() => new Map((pools || []).map(pool => [pool.id ?? pool.pool_id, pool])), [pools]);
   const recentSixStars = useMemo(() => {
     if (hasAnalysisSnapshot && isAnalysisScopeCurrent && Array.isArray(analysisScope?.recentSixStars)) {
       return analysisScope.recentSixStars.map((item) => ({
         id: item.id,
         name: item.name || t('common.unknown'),
-        isUp: item.isStandard !== true,
-        pulls: item.pity ?? '—',
+        targetStatus: item.targetStatus === undefined
+          ? (resolvePoolCapabilities(poolById.get(item.poolId)).targetMode === 'none' ? null : 'unknown')
+          : item.targetStatus,
+        drawMethod: item.drawMethod,
+        pulls: item.drawMethod ? item.pity ?? '—' : '—',
         date: item.timestamp,
-        pool: poolNameMap.get(item.poolId) || t('common.unknown'),
+        pool: poolById.has(item.poolId) ? localizePoolName(poolById.get(item.poolId), { locale }) : t('common.unknown'),
       }));
     }
-    if (hasAnalysisSnapshot) {
+    if (!userId || hasAnalysisSnapshot || analysisAvailability === 'building') {
       return [];
     }
     return buildRecentSixStars({
       history: filteredHistory,
-      poolTypeMap,
-      poolNameMap,
+      pools,
+      poolById,
       locale,
       t,
     });
@@ -190,14 +159,16 @@ export default function MobileOverviewView() {
     hasAnalysisSnapshot,
     isAnalysisScopeCurrent,
     locale,
-    poolNameMap,
-    poolTypeMap,
+    pools,
+    poolById,
+    userId,
+    analysisAvailability,
     t,
   ]);
   const currentAccountLastImportAt = getAccountLastImportTimestamp(currentAccount);
   const accountTone = getFreshnessTone(currentAccountLastImportAt || currentAccount?.latestRecordAt);
   const totalSixStars = currentStats == null ? '—' : currentStats.sixStar ??
-    (Number(currentStats.counts?.['6'] || 0) + Number(currentStats.counts?.['6_std'] || 0));
+    (Number(currentStats.counts?.['6'] || 0) + Number(currentStats.counts?.['6_std'] || 0) + Number(currentStats.counts?.['6_unknown'] || 0));
   const totalPulls = currentStats?.total == null ? '—' :
     `${currentStats.totalKnown === false || currentStats.personalData?.totalKnown === false ? '≥ ' : ''}${currentStats.total}`;
 
@@ -343,9 +314,11 @@ export default function MobileOverviewView() {
                 </div>
                 <div className="relative mb-2 flex items-start justify-between gap-1">
                   <span
-                    className={`px-1.5 py-0.5 text-[9px] font-bold ${item.isUp ? 'bg-orange-500 text-white' : 'bg-zinc-200 text-slate-600 dark:bg-zinc-800 dark:text-zinc-400'}`}
+                    className={`px-1.5 py-0.5 text-[9px] font-bold ${item.targetStatus === 'target' ? 'bg-orange-500 text-white' : 'bg-zinc-200 text-slate-600 dark:bg-zinc-800 dark:text-zinc-400'}`}
                   >
-                    {item.isUp ? t('dashboard.timeline.badge.up') : t('dashboard.timeline.badge.off')}
+                    {item.targetStatus === 'target' ? t('dashboard.timeline.badge.up')
+                      : item.targetStatus === 'offTarget' ? t('dashboard.timeline.badge.off')
+                        : item.targetStatus === 'unknown' ? t('common.unknown') : '6★'}
                   </span>
                   <span className="max-w-[70px] truncate bg-white/50 px-1 font-mono text-[9px] text-slate-500 dark:bg-black/50 dark:text-zinc-500">
                     {item.pool}
@@ -358,7 +331,11 @@ export default function MobileOverviewView() {
                   <span className="font-mono text-2xl font-black text-orange-600 dark:text-orange-400">
                     {item.pulls}
                   </span>
-                  <span className="text-[9px] text-slate-500 dark:text-zinc-500">{t('dashboard.unit.pull')}</span>
+                  <span className="text-[9px] text-slate-500 dark:text-zinc-500">{
+                    item.drawMethod === 'gift' ? t('dashboard.timeline.badge.gift', {}, '赠送')
+                      : item.drawMethod === 'free' ? t('dashboard.timeline.badge.free')
+                        : item.drawMethod === 'info_book' ? t('dashboard.timeline.badge.infoBook', {}, '情报书') : t('dashboard.unit.pull')
+                  }</span>
                 </div>
                 <div className="relative mt-1 text-[9px] text-slate-400 dark:text-zinc-600">
                   {formatDateTime(

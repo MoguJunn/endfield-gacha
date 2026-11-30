@@ -56,6 +56,7 @@ import MobileAuthRequiredView from '../components/MobileAuthRequiredView.jsx';
 import AccountServerLabelNotice from '../../components/app/AccountServerLabelNotice.jsx';
 import { readStorageValue, STORAGE_KEYS, writeStorageValue } from '../../utils/storageUtils.js';
 import { buildDashboardSixStarBreakdown, localizeDashboardChartItems } from '../../utils/dashboardChartLabels.js';
+import { buildRarityChartLabels } from '../../utils/rarityChartLabels.js';
 import { normalizeShareThemeMode, resolveShareThemeMode } from '../../utils/shareThemeMode.js';
 import { useHistoryPageStore, useHistoryStore, usePoolStore } from '../../stores';
 import {
@@ -551,12 +552,10 @@ function MobileDashboardView() {
       ? extraSixLabel
       : standardSixLabel;
   const poolRailShellClass = 'sticky top-0 z-20 overflow-visible border-b border-zinc-200 dark:border-zinc-200 dark:border-zinc-800 bg-white dark:bg-ef-card px-4 pt-4 pb-2 shrink-0';
-  const localizeChartData = React.useCallback((items = [], primaryLabel, secondaryLabel) => (
-    localizeDashboardChartItems(items, {
-      primarySixStarLabel: primaryLabel,
-      secondarySixStarLabel: secondaryLabel,
-    })
-  ), []);
+  const rarityChart = localizeDashboardChartItems(sixStarBreakdown?.chartData || stats?.chartData, {
+    primarySixStarLabel, secondarySixStarLabel,
+  });
+  const rarityLabels = buildRarityChartLabels(rarityChart, formatNumber);
 
   const handleCopyShareText = React.useCallback(async () => {
     if (!hasDashboardShareData) {
@@ -1253,28 +1252,27 @@ function MobileDashboardView() {
               {t('dashboard.chart.distribution')}
             </h3>
             <div className="h-52 w-full pt-2">
-              {stats.chartData.length > 0 ? (
+              {rarityChart.length > 0 ? (
                 <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={180}>
                   <PieChart>
                     <RainbowGradientDefs />
                       <Pie
-                        data={localizeChartData(sixStarBreakdown?.chartData || stats.chartData, primarySixStarLabel, secondarySixStarLabel)}
+                        data={rarityChart}
                         cx="50%"
                         cy="45%"
                         innerRadius={32}
                         outerRadius={68}
-                        paddingAngle={2}
-                        dataKey="displayValue"
+                        dataKey="value"
                         isAnimationActive={false}
                         labelLine={false}
                         label={renderPiePercentLabel(isDark)}
                       >
-                      {localizeChartData(sixStarBreakdown?.chartData || stats.chartData, primarySixStarLabel, secondarySixStarLabel).map((entry, index) => (
+                      {rarityChart.map((entry, index) => (
                         <Cell key={`cell-${index}`} fill={entry.color} stroke="none" />
                       ))}
                     </Pie>
                     <RechartsTooltip
-                      formatter={(value, name, props) => [`${props.payload.value} (${(props.payload.value / stats.total * 100).toFixed(1)}%)`, name]}
+                      formatter={(_value, name, props) => [`${props.payload.value} (${rarityLabels.share(props.payload.value)})`, name]}
                       contentStyle={{
                         backgroundColor: isDark ? '#18181b' : '#fff',
                         border: `1px solid ${isDark ? '#3f3f46' : '#e4e4e7'}`,
@@ -1286,7 +1284,7 @@ function MobileDashboardView() {
                     <Legend
                       verticalAlign="bottom"
                       iconSize={8}
-                      formatter={(value) => <span className="text-[11px] text-slate-500 dark:text-zinc-500 dark:text-slate-600 dark:text-zinc-400 ml-1">{value}</span>}
+                      formatter={(value, entry) => <span className="ml-1 text-[11px] text-slate-500 dark:text-zinc-400">{rarityLabels.legend(value, entry)}</span>}
                     />
                   </PieChart>
                 </ResponsiveContainer>

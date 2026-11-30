@@ -6,7 +6,7 @@ import {
   normalizeGameAccountRegion,
   normalizeGameAccountServerId,
 } from './gameAccountMetadata.js';
-import { annotateInfoBookPulls, isFreeHistoryPull, isGiftHistoryPull } from './historyInfoBook.js';
+import { annotateInfoBookPulls, getHistoryDrawMethod, isFreeHistoryPull, isGiftHistoryPull } from './historyInfoBook.js';
 import { compareHistoryTimelineAsc } from './historyTimelineSort.js';
 import {
   getPoolsForGroupType,
@@ -17,10 +17,12 @@ import {
 import { buildPoolStats } from './poolStats.js';
 import { normalizeIsStandard } from './poolUtils.js';
 import { buildSummaryStats } from './summaryStats.js';
+import { buildCatalogIndex, buildRecordReferences } from './scopedLegacyStatistics.js';
 import { resolvePoolCapabilities } from './poolCapabilities.js';
 import {
   buildPaidTimelinePityMap,
   buildScopedPaidHistoryTimeline,
+  classifyHistorySixStarTarget,
   isTargetSixStarHistoryRecord,
 } from './poolScopedHistory.js';
 import { buildCharacterStats } from './dashboardCharacterStats.js';
@@ -330,9 +332,12 @@ function normalizeForPoolStats(history, poolLookup, fallbackPool = null) {
   return history.map((record) => {
     const pool = poolLookup.get(getHistoryPoolId(record)) || fallbackPool;
     const capabilities = resolvePoolCapabilities(pool);
+    const targetStatusExplicit = record.targetStatusExplicit ?? record.target_status_explicit;
     let isStandard = record?.isStandard ?? record?.is_standard ?? false;
     if (Number(record?.rarity) === 6) {
-      if (capabilities.targetMode === 'four-target-equal') {
+      if (record.analysisTargetStatus === 'offTarget' || record.analysisTargetStatus === 'target') {
+        isStandard = record.analysisTargetStatus === 'offTarget';
+      } else if (capabilities.targetMode === 'four-target-equal') {
         isStandard = false;
       } else if (!capabilities.isResolved || capabilities.targetMode === 'none') {
         isStandard = true;
@@ -343,6 +348,8 @@ function normalizeForPoolStats(history, poolLookup, fallbackPool = null) {
     return {
       ...record,
       isStandard,
+      ...(targetStatusExplicit === undefined && typeof (record.isStandard ?? record.is_standard) !== 'boolean'
+        ? { targetStatusExplicit: false } : {}),
     };
   });
 }
@@ -853,8 +860,9 @@ function buildDashboard(history, pools, poolManifest, resolveCharacter, { origin
   };
 }
 
-function buildRecentSixStars(history, poolManifest, resolveCharacter) {
+function buildRecentSixStars(history, poolManifest, resolveCharacter, timelineViews) {
   const poolLookup = buildPoolLookup(poolManifest);
+  const views = Object.values(timelineViews || {})[0] || {};
 
   return history
     .slice()
@@ -871,9 +879,11 @@ function buildRecentSixStars(history, poolManifest, resolveCharacter) {
         characterId ?? record?.character_name ?? record?.item_name ?? record?.name,
         { fuzzy: true }
       );
+      const id = record?.id ?? record?.record_id ?? null;
+      const acquisition = views[poolId]?.[0]?.acquisitions?.find(item => String(item.id) === String(id));
 
       return {
-        id: record?.id ?? record?.record_id ?? null,
+        id,
         poolId,
         poolVersion: getRecordPoolVersion(record),
         timestamp: cloneJsonData(record?.timestamp ?? record?.gacha_time ?? record?.created_at ?? null),
@@ -884,7 +894,9 @@ function buildRecentSixStars(history, poolManifest, resolveCharacter) {
             : !capabilities.isResolved || capabilities.targetMode === 'none'
               ? true
               : normalizeIsStandard(record, capabilities.basePoolType, pool?.up_character || pool?.upCharacter),
-        pity: record?.pity ?? null,
+        targetStatus: record.analysisTargetStatus,
+        pity: acquisition?.intervalPulls ?? null,
+        drawMethod: acquisition?.drawMethod ?? getHistoryDrawMethod(record),
         name: normalizeText(record?.character_name ?? record?.item_name ?? record?.name ?? resolvedCharacter?.name),
         character_id: characterId ?? resolvedCharacter?.id ?? null,
       };
@@ -910,6 +922,7 @@ export function buildPersonalAnalysisSnapshots({ history = [], pools = [], chara
     accountGroups.push({ ...metadata, records: [], recordCount: 0, latestRecordAt: null });
   });
   const resolveCharacter = createSnapshotCharacterResolver(charactersArray);
+  const catalogIndex = buildCatalogIndex(charactersArray);
 
   const accounts = accountGroups.map(toPublicAccount);
   const owner = {
@@ -927,7 +940,14 @@ export function buildPersonalAnalysisSnapshots({ history = [], pools = [], chara
     const account = toPublicAccount(accountGroup);
     const entries = personal.entries.filter(entry => getRecordAccountKey(entry) === account.accountKey);
     const poolManifest = buildPoolManifest([...accountGroup.records, ...entries.map(entry => ({ poolId: entry.poolId ?? entry.pool_id }))], poolsArray, userId);
-    const personalHistory = personalAccounts.get(account.accountKey) || [];
+    const poolLookup = buildPoolLookup(poolManifest);
+    const personalHistory = (personalAccounts.get(account.accountKey) || []).map(record => {
+      if (Number(record.rarity) !== 6) return record;
+      const pool = poolLookup.get(getHistoryPoolId(record));
+      const capabilities = resolvePoolCapabilities(pool);
+      const references = buildRecordReferences(record, capabilities, catalogIndex);
+      return { ...record, analysisTargetStatus: classifyHistorySixStarTarget(record, pool, references || undefined, capabilities) };
+    });
     const selector = buildSelector(personalHistory);
     poolManifest.forEach(pool => {
       const id = getPoolId(pool);
@@ -936,6 +956,8 @@ export function buildPersonalAnalysisSnapshots({ history = [], pools = [], chara
       if (coverage.hasSupplements) selector.poolPullCounts[id] = coverage.metrics.combined.totalPulls;
     });
     selector.totalPulls = Object.values(selector.poolPullCounts).reduce((sum, count) => sum + count, 0);
+    const dashboard = buildDashboard(personalHistory, poolsArray, poolManifest, resolveCharacter,
+      { originalHistory: accountGroup.records, entries, characters: charactersArray });
     return {
       scopeKey: account.accountKey,
       sourceGameUid: account.gameUid,
@@ -944,8 +966,7 @@ export function buildPersonalAnalysisSnapshots({ history = [], pools = [], chara
         account,
         poolManifest,
         selector,
-        dashboard: buildDashboard(personalHistory, poolsArray, poolManifest, resolveCharacter,
-          { originalHistory: accountGroup.records, entries, characters: charactersArray }),
+        dashboard,
         simulatorInheritance: packInheritanceProjection(
           buildSimulatorInheritanceProjection({
             history: accountGroup.records,
@@ -954,7 +975,7 @@ export function buildPersonalAnalysisSnapshots({ history = [], pools = [], chara
             accountKey: account.accountKey,
           })
         ),
-        recentSixStars: buildRecentSixStars(personalHistory, poolManifest, resolveCharacter),
+        recentSixStars: buildRecentSixStars(personalHistory, poolManifest, resolveCharacter, dashboard.timelineViews),
       },
     };
   });
@@ -964,7 +985,7 @@ export function buildPersonalAnalysisSnapshots({ history = [], pools = [], chara
     owner.summary.total = allViews.reduce((sum, stats) => sum + stats.total, 0);
     owner.summary.sixStar = allViews.reduce((sum, stats) => sum + stats.totalSixStar, 0);
     owner.summary.fiveStar = allViews.reduce((sum, stats) => sum + stats.counts[5], 0);
-    owner.summary.counts = Object.fromEntries([6, '6_std', 5, 4].map(key => [key,
+    owner.summary.counts = Object.fromEntries([6, '6_std', '6_unknown', 5, 4].map(key => [key,
       allViews.reduce((sum, stats) => sum + stats.counts[key], 0)]));
     owner.summary.personalData = { hasSupplements: true, totalKnown: allViews.every(stats => stats.personalData?.totalKnown !== false) };
   }

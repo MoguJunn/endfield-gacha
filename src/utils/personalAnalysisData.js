@@ -1,6 +1,7 @@
 import { computeWorkbenchMetrics } from '../../shared/dataWorkbenchMetrics.js';
 import { normalizeWorkbenchEntry, validateWorkbenchEntry } from '../../shared/dataWorkbench.js';
 import { prepareStatisticsContinuity } from './statisticsContinuity.js';
+import { buildOverviewRarityChart } from './dashboardOverviewSplitStats.js';
 
 const poolId = row => String(row.poolId ?? row.pool_id ?? '');
 const method = row => row.drawMethod ?? (row.special_type === 'gift' || row.specialType === 'gift' ? 'gift'
@@ -76,10 +77,12 @@ export function applyPersonalAnalysisCoverage(variant, coverage) {
   const total = metrics.combined.totalPulls;
   const orderUnknown = !totalKnown || total > stats.total;
   const counts = { ...stats.counts, 4: metrics.combined.fourStarCount, 5: metrics.combined.fiveStarCount };
-  const chartData = (stats.chartData || []).map(item => {
-    const key = item.kind === 'target-six' ? 6 : ['standard-six', 'offrate-six'].includes(item.kind) ? '6_std' : item.kind === 'five-star' ? 5 : 4;
-    return { ...item, value: counts[key], originalValue: counts[key], displayValue: counts[key] };
-  });
+  const unclassifiedSixStarCount = Math.max(0, metrics.combined.sixStarCount - (counts[6] || 0) - (counts['6_std'] || 0));
+  if (unclassifiedSixStarCount) counts['6_unknown'] = unclassifiedSixStarCount;
+  const names = new Map((stats.chartData || []).map(item => [item.kind, item.name]));
+  const chartData = buildOverviewRarityChart(counts).map(item => ({
+    ...item, name: names.get(item.kind) ?? item.name, originalValue: item.value,
+  }));
   return {
     ...variant,
     ...(!totalKnown && variant.dashboardResourceSummary ? { dashboardResourceSummary: {
@@ -91,7 +94,7 @@ export function applyPersonalAnalysisCoverage(variant, coverage) {
       totalSixStar: metrics.combined.sixStarCount,
       personalData: { totalKnown, hasSupplements: true, supplemental: metrics.supplemental,
         knownSixStarCount: metrics.combined.sixStarCount,
-        unclassifiedSixStarCount: Math.max(0, metrics.combined.sixStarCount - (counts[6] || 0) - (counts['6_std'] || 0)),
+        unclassifiedSixStarCount,
         unknownFourStar: metrics.coverage.unknownFourStar },
       ...(orderUnknown ? { currentPity: null, currentPity5: null, probabilityInfo: null } : {}),
       ...(!totalKnown ? { winRate: '--', resourceSummary: { ...stats.resourceSummary, personalData: { totalKnown: false } },
