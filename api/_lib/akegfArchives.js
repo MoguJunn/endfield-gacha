@@ -6,13 +6,25 @@ import { WorkbenchError } from './dataWorkbench.js';
 const TABLE = 'akegf_archives';
 const METADATA = 'digest,provider,saved_at,account_count,record_count';
 
+function fetchRegistryKey(url, options) {
+  const relayOrigin = process.env.AKEGF_KEY_RELAY_ORIGIN?.trim();
+  if (!relayOrigin) return fetch(url, options);
+
+  const relay = new URL(relayOrigin);
+  if (relay.protocol !== 'https:' || relay.username || relay.password || relay.pathname !== '/' || relay.search || relay.hash) {
+    throw new Error('Invalid AKEGF key relay origin');
+  }
+  // The verifier supplies the official public key path. No archive content leaves the server.
+  return fetch(new URL(new URL(url).pathname, relay).href, options);
+}
+
 function signingConfigured() {
   return Boolean(process.env.AKEGF_EXPORT_PROVIDER && process.env.AKEGF_PRIVATE_KEY_PEM);
 }
 
 export async function resignAkegfArchive(source) {
   if (!signingConfigured()) throw new WorkbenchError('akegf_signing_unavailable', '本站签名导出尚未启用。', 503);
-  const prior = await verifyAkegfSignedText(source);
+  const prior = await verifyAkegfSignedText(source, { fetcher: fetchRegistryKey });
   if (prior.status === 'directory_unavailable') throw new WorkbenchError('akegf_directory_unavailable', 'AKEGF 公钥目录暂时无法访问。', 503);
   if (prior.status !== 'verified') throw new WorkbenchError('akegf_source_unverified', '原档案未通过重新验签。', 422);
   const provider = process.env.AKEGF_EXPORT_PROVIDER;
@@ -34,7 +46,9 @@ export async function resignAkegfArchive(source) {
   } catch {
     throw new WorkbenchError('akegf_signing_unavailable', '本站签名配置无效。', 503);
   }
-  if ((await verifyAkegfSignedText(text)).status !== 'verified') {
+  const result = await verifyAkegfSignedText(text, { fetcher: fetchRegistryKey });
+  if (result.status === 'directory_unavailable') throw new WorkbenchError('akegf_directory_unavailable', 'AKEGF 公钥目录暂时无法访问。', 503);
+  if (result.status !== 'verified') {
     throw new WorkbenchError('akegf_signing_unavailable', '本站签名公钥尚未通过 AKEGF 目录验证。', 503);
   }
   return text;
@@ -59,7 +73,7 @@ export async function handleAkegfArchiveRequest(db, ownerId, req, url, res) {
     if (typeof source !== 'string' || !source) throw new WorkbenchError('akegf_invalid_upload', '请提供原始 AKEGF v1.2 档案。');
     if (Buffer.byteLength(source) > AKEGF_ARCHIVE_STORAGE_LIMIT) throw new WorkbenchError('akegf_archive_too_large', '私人档案最大支持 2 MiB。', 413);
 
-    const result = await verifyAkegfSignedText(source);
+    const result = await verifyAkegfSignedText(source, { fetcher: fetchRegistryKey });
     if (result.status !== 'verified') {
       const messages = {
         example: '官方示例仅供测试。', unsigned: '私人档案需要有效的 v1.2 签名。', directory_unavailable: 'AKEGF 公钥目录暂时无法访问。',

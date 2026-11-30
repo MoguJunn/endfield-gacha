@@ -63,6 +63,19 @@ describe('AKEGF signature and private archive', () => {
     expect(db.rpc).not.toHaveBeenCalled();
   });
 
+  it('queries only the configured relay key path and rejects a revoked key', async () => {
+    vi.stubEnv('AKEGF_KEY_RELAY_ORIGIN', 'https://relay.example.invalid');
+    const fetcher = vi.fn(async () => Response.json({ ...key, status: 'revoked' }));
+    vi.stubGlobal('fetch', fetcher);
+    const db = { rpc: vi.fn() };
+    await expect(handleAkegfArchiveRequest(db, 'owner', { method: 'POST', body: { archiveText: raw } }, url, {}))
+      .rejects.toMatchObject({ code: 'akegf_revoked', status: 422 });
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith(`https://relay.example.invalid/v1/providers/fixture/keys/${key.kid}.json`,
+      expect.objectContaining({ cache: 'no-store', credentials: 'omit', redirect: 'error' }));
+    expect(fetcher.mock.calls[0][1]).not.toHaveProperty('body');
+    expect(db.rpc).not.toHaveBeenCalled();
+  });
+
   it('re-signs an archive without changing records, and withholds output for an unregistered signing key', async () => {
     const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
     const der = publicKey.export({ type: 'spki', format: 'der' });
