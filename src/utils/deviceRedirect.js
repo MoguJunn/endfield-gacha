@@ -1,4 +1,4 @@
-import { resolvePlatformPath } from '../constants/appRoutes';
+import { isMobileAppPath, resolvePlatformPath } from '../constants/appRoutes';
 
 const DEVICE_REDIRECT_BYPASS_PREFIXES = ['/privacy', '/terms', '/share', '/reset-password', '/auth', '/status', '/donations'];
 
@@ -19,34 +19,19 @@ export function shouldBypassDeviceRedirect(pathname) {
   ));
 }
 
-function appendLocationState(pathname, {
-  search = '',
-  hash = '',
-} = {}) {
-  const normalizedSearch = String(search || '').trim();
-  const normalizedHash = String(hash || '').trim();
-  const searchSuffix = normalizedSearch
-    ? (normalizedSearch.startsWith('?') ? normalizedSearch : `?${normalizedSearch}`)
-    : '';
-  const hashSuffix = normalizedHash
-    ? (normalizedHash.startsWith('#') ? normalizedHash : `#${normalizedHash}`)
-    : '';
-  return `${pathname}${searchSuffix}${hashSuffix}`;
-}
-
 export function getDeviceRedirectTarget(pathname, shouldUseMobile, locationState = {}) {
   const normalizedPath = normalizePathname(pathname);
   if (shouldBypassDeviceRedirect(normalizedPath)) {
     return null;
   }
 
-  const isMobilePath = normalizedPath.startsWith('/m');
+  const isMobilePath = isMobileAppPath(normalizedPath);
   if (shouldUseMobile && !isMobilePath) {
-    return appendLocationState(resolvePlatformPath(normalizedPath, 'mobile'), locationState);
+    return resolvePlatformPath(normalizedPath, 'mobile', locationState);
   }
 
   if (!shouldUseMobile && isMobilePath) {
-    return appendLocationState(resolvePlatformPath(normalizedPath, 'desktop'), locationState);
+    return resolvePlatformPath(normalizedPath, 'desktop', locationState);
   }
 
   return null;

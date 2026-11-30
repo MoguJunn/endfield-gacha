@@ -6,6 +6,7 @@ import { useI18n } from '../../i18n/index.js';
 import { preloadRouteOnIntent } from '../../services/appWarmupService.js';
 
 const MOBILE_PRELOAD_ROUTE = {
+  home: 'mobileHome',
   overview: 'mobileOverview',
   details: 'mobileDetails',
   stats: 'mobileStats',
@@ -44,27 +45,27 @@ function MobileTabBar({ activeTab: controlledActiveTab, onSelect }) {
                 }
               }}
               onPointerDown={() => {
-                void preloadRouteOnIntent(MOBILE_PRELOAD_ROUTE[tab.id] || tab.id);
+                if (!isActive) void preloadRouteOnIntent(MOBILE_PRELOAD_ROUTE[tab.id]);
               }}
               onFocus={() => {
-                void preloadRouteOnIntent(MOBILE_PRELOAD_ROUTE[tab.id] || tab.id);
+                if (!isActive) void preloadRouteOnIntent(MOBILE_PRELOAD_ROUTE[tab.id]);
               }}
               aria-current={isActive ? 'page' : undefined}
               className={`flex h-full min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl transition-all duration-300 touch-feedback ${
                 isActive
-                  ? '-translate-y-1 text-amber-600 dark:text-ef-yellow'
-                  : 'text-slate-500 dark:text-zinc-500 hover:text-slate-700 dark:hover:text-zinc-300'
+                  ? '-translate-y-1 text-amber-800 dark:text-endfield-yellow'
+                  : 'text-slate-600 dark:text-zinc-400 hover:text-slate-700 dark:hover:text-zinc-300'
               }`}
             >
               <div className={`relative flex h-9 w-9 items-center justify-center rounded-full transition-all duration-300 ${
                 isActive
-                  ? 'bg-amber-500/12 text-amber-600 shadow-[0_0_0_1px_rgba(255,250,0,0.18),0_0_24px_rgba(255,250,0,0.12)] dark:bg-ef-yellow/12 dark:text-ef-yellow'
+                  ? 'bg-amber-500/12 shadow-[0_0_0_1px_rgba(255,250,0,0.18),0_0_24px_rgba(255,250,0,0.12)] dark:bg-endfield-yellow/12'
                   : 'bg-transparent'
               }`}>
                 <Icon size={18} className={isActive ? 'stroke-[2.4px]' : 'stroke-[1.9px]'} />
               </div>
-              <span className={`max-w-full truncate px-1 text-[9px] font-bold tracking-[0.14em] transition-colors duration-300 ${
-                isActive ? 'text-amber-600 dark:text-ef-yellow' : 'text-slate-500 dark:text-zinc-500'
+              <span className={`max-w-full px-0.5 text-center text-[11px] leading-tight font-bold break-words transition-colors duration-300 ${
+                isActive ? '' : 'text-slate-700 dark:text-zinc-300'
               }`}>
                 {tab.label}
               </span>

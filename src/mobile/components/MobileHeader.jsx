@@ -125,12 +125,12 @@ export default function MobileHeader({ onMenuClick, activeTab }) {
       </button>
 
       {showAccountSwitcher ? (
-        <div className="flex flex-1 justify-center">
+        <div className="flex min-w-0 flex-1 justify-center">
           <div className="flex min-w-0 items-center gap-1.5">
           <button
             type="button"
             onClick={() => canSwitchAccount && setShowAccountMenu((value) => !value)}
-            className="mobile-ux-account-chip flex max-w-[240px] items-center gap-2 px-3 py-1.5"
+            className="mobile-ux-account-chip flex min-w-0 max-w-[240px] items-center gap-2 px-3 py-1.5"
           >
             <span className={`h-2 w-2 shrink-0 rounded-full ${currentAccount ? 'bg-amber-400 dark:bg-ef-yellow shadow-[0_0_10px_rgba(255,204,0,0.45)]' : 'bg-zinc-500'}`} />
             <span className="truncate text-[11px] font-bold text-slate-700 dark:text-zinc-200">
@@ -175,8 +175,8 @@ export default function MobileHeader({ onMenuClick, activeTab }) {
           </div>
         </div>
       ) : (
-        <div className="flex flex-1 justify-center">
-          <div className="mobile-ux-brand-chip flex items-center justify-center gap-2 px-3 py-1.5">
+        <div className="flex min-w-0 flex-1 justify-center">
+          <div className="mobile-ux-brand-chip flex min-w-0 items-center justify-center gap-2 px-3 py-1.5">
           <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400 dark:bg-ef-yellow shadow-[0_0_10px_rgba(255,204,0,0.5)]" />
           <Radio className="h-3.5 w-3.5 shrink-0 text-amber-500 dark:text-ef-yellow/80" />
             <span className="truncate text-[10px] font-bold uppercase tracking-[0.24em] text-slate-700 dark:text-zinc-200">
@@ -187,11 +187,12 @@ export default function MobileHeader({ onMenuClick, activeTab }) {
       )}
 
       <div className="flex items-center gap-2 shrink-0">
-        <LocaleSwitcher variant="header" />
+        <LocaleSwitcher variant="mobile-header" />
         <button
+          type="button"
           onClick={toggleTheme}
-          className="w-8 h-8 flex items-center justify-center rounded-full border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900 text-slate-500 dark:text-zinc-500 hover:text-slate-800 dark:hover:text-white transition-colors touch-feedback"
-          aria-label="Toggle Theme"
+          className="size-11 shrink-0 flex items-center justify-center rounded-full border border-zinc-200 dark:border-zinc-800 bg-zinc-100 dark:bg-zinc-900 text-slate-600 dark:text-zinc-300 hover:text-slate-800 dark:hover:text-white transition-colors touch-feedback"
+          aria-label={locale === 'en-US' ? 'Toggle theme' : '切换明暗主题'}
         >
           <Sun size={14} className="hidden dark:block" />
           <Moon size={14} className="block dark:hidden" />

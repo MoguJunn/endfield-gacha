@@ -3,11 +3,13 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import NotificationCenter from '../NotificationCenter.jsx';
+import { I18nProvider } from '../../../i18n/index.js';
 
 const noop = vi.fn();
 
-function renderNotificationCenter(notifications) {
+function renderNotificationCenter(notifications, locale = 'zh-CN') {
   return render(
+    <I18nProvider initialLocale={locale}>
     <NotificationCenter
       notifications={notifications}
       unreadCount={notifications.filter((item) => !item.readAt).length}
@@ -16,10 +18,20 @@ function renderNotificationCenter(notifications) {
       onDismiss={noop}
       onClearRead={noop}
     />
+    </I18nProvider>
   );
 }
 
 describe('NotificationCenter', () => {
+  it('labels empty state and notification actions in English', () => {
+    renderNotificationCenter([], 'en-US');
+    fireEvent.click(screen.getByRole('button', { name: 'Open notifications' }));
+    expect(screen.getByText('No notifications yet')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Mark all as read' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Clear read notifications' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Close notifications' }));
+    expect(screen.queryByText('No notifications yet')).not.toBeInTheDocument();
+  });
   it('auto-opens account error notifications', async () => {
     renderNotificationCenter([
       {

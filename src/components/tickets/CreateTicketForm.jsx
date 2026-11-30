@@ -24,7 +24,7 @@ export default function CreateTicketForm({ userRole, onCancel, onSubmit }) {
 
     setSubmitting(true);
     try {
-      await onSubmit(formData);
+      if (await onSubmit(formData) === false) return;
       setFormData({
         type: 'question',
         title: '',

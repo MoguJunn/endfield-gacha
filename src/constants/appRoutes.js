@@ -105,16 +105,33 @@ export function getMobileTabFromPath(pathname) {
   return Object.entries(MOBILE_TAB_ROUTES).find(([, route]) => route === normalizedPath)?.[0] || 'home';
 }
 
-export function resolvePlatformPath(pathname, targetPlatform = 'desktop') {
+export function isMobileAppPath(pathname) {
+  return pathname === '/m' || pathname.startsWith('/m/');
+}
+
+export function resolvePlatformPath(pathname, targetPlatform = 'desktop', { search = '', hash = '' } = {}) {
   const normalizedPath = normalizePathname(pathname);
-  const currentPlatform = normalizedPath.startsWith('/m') ? 'mobile' : 'desktop';
+  const currentPlatform = isMobileAppPath(normalizedPath) ? 'mobile' : 'desktop';
+  const params = new URLSearchParams(search);
   const currentTab = currentPlatform === 'mobile'
     ? getMobileTabFromPath(normalizedPath)
     : getDesktopTabFromPath(normalizedPath);
 
-  if (targetPlatform === 'mobile') {
-    return getMobilePathForTab(currentTab);
+  let nextPath;
+  if (targetPlatform === currentPlatform) {
+    nextPath = normalizedPath;
+  } else if (targetPlatform === 'mobile') {
+    const isOverview = normalizedPath === '/overview' || (currentTab === 'dashboard' && params.get('view') === 'overview');
+    const isGlobal = currentTab === 'summary' || normalizedPath === '/stats';
+    nextPath = getMobilePathForTab(isOverview ? 'overview' : isGlobal ? 'stats' : currentTab);
+    if (isOverview && params.get('view') === 'overview') params.delete('view');
+  } else {
+    nextPath = currentTab === 'overview' ? '/dashboard' : getDesktopPathForTab(currentTab);
+    if (currentTab === 'overview') params.set('view', 'overview');
+    if (currentTab === 'details' && params.get('view') === 'overview') params.delete('view');
   }
 
-  return getDesktopPathForTab(currentTab);
+  const query = params.toString();
+  const fragment = hash && !hash.startsWith('#') ? `#${hash}` : hash;
+  return `${nextPath}${query ? `?${query}` : ''}${fragment}`;
 }

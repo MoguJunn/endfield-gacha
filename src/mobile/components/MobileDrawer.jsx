@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Home, User, ListFilter, Globe, Gamepad2, MessageSquare, Settings, Info, Shield, LogOut, ChevronDown, X, LogIn } from 'lucide-react';
 import PlatformSwitcher from '../../components/common/PlatformSwitcher.jsx';
 import useAuthStore from '../../stores/useAuthStore';
 import usePoolStore from '../../stores/usePoolStore';
-import useHistoryStore from '../../stores/useHistoryStore';
+import { usePersonalGameAccounts } from '../../hooks/app/usePersonalGameAccounts.js';
+import useModalDialog from '../../hooks/useModalDialog.js';
 import { useI18n } from '../../i18n/index.js';
 import WorkbenchBetaBadge from '../../features/import/WorkbenchBetaBadge.jsx';
 import { buildUsernameHandle, getPreferredUsername } from '../../utils/usernameValidation.js';
@@ -40,39 +41,17 @@ function MobileDrawer({ isOpen, onClose, activeTab, setActiveTab }) {
   const navigate = useNavigate();
   const { user, signOut, userRole, openAuthModal } = useAuthStore();
   const currentGameUid = usePoolStore((state) => state.currentGameUid);
-  const getGameAccountsFromHistory = useHistoryStore((state) => state.getGameAccountsFromHistory);
   const { t, locale } = useI18n();
-  const drawerRef = useRef(null);
+  const drawerRef = useModalDialog(isOpen);
   const isSuperAdmin = userRole === 'super_admin';
   
-  const accounts = getGameAccountsFromHistory();
+  const accounts = usePersonalGameAccounts();
   const currentAccount = useMemo(() => {
     if (currentGameUid) {
       return accounts.find((account) => isGameAccountSelectionMatch(account, currentGameUid)) || null;
     }
     return accounts[0] || null;
   }, [accounts, currentGameUid]);
-
-  useEffect(() => {
-    const handlePointerDown = (event) => {
-      if (isOpen && drawerRef.current && !drawerRef.current.contains(event.target)) {
-        onClose();
-      }
-    };
-    document.addEventListener('mousedown', handlePointerDown);
-    document.addEventListener('touchstart', handlePointerDown);
-    return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
-      document.removeEventListener('touchstart', handlePointerDown);
-    };
-  }, [isOpen, onClose]);
-
-  useEffect(() => {
-    document.body.style.overflow = isOpen ? 'hidden' : '';
-    return () => {
-      document.body.style.overflow = '';
-    };
-  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -82,17 +61,17 @@ function MobileDrawer({ isOpen, onClose, activeTab, setActiveTab }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex">
+    <dialog ref={drawerRef} aria-label={t('drawer.section.main')} onCancel={event => { event.preventDefault(); onClose(); }}
+      className="fixed inset-0 m-0 h-full max-h-none w-full max-w-none bg-transparent text-inherit open:flex">
       <div className="absolute inset-0 bg-white/80 dark:bg-black/80 backdrop-blur-sm transition-opacity animate-overlay-fade-in" onClick={onClose} />
       
       <aside
-        ref={drawerRef}
         className="relative w-[85%] max-w-[320px] h-full bg-ef-light dark:bg-ef-dark border-r border-zinc-200 dark:border-zinc-800 flex flex-col animate-slide-in-left shadow-2xl safe-area-top safe-area-bottom"
       >
         <div className="p-6 border-b border-zinc-200 dark:border-zinc-800/50 bg-gradient-to-b from-zinc-100 dark:from-zinc-900 to-transparent shrink-0">
           <div className="flex items-center justify-between mb-6">
             <div className="font-mono font-bold tracking-[0.2em] text-amber-600 dark:text-ef-yellow">G.ANALYZER</div>
-            <button onClick={onClose} className="p-2 text-slate-500 dark:text-zinc-500 hover:text-slate-900 dark:text-white transition-colors touch-feedback">
+            <button onClick={onClose} aria-label={t('common.close')} className="p-2 text-slate-500 dark:text-zinc-500 hover:text-slate-900 dark:text-white transition-colors touch-feedback">
               <X size={20} />
             </button>
           </div>
@@ -120,6 +99,7 @@ function MobileDrawer({ isOpen, onClose, activeTab, setActiveTab }) {
             </div>
             {!user ? (
                <button
+                 aria-label={t('nav.login')}
                  onClick={() => {
                    onClose();
                    openAuthModal();
@@ -181,7 +161,7 @@ function MobileDrawer({ isOpen, onClose, activeTab, setActiveTab }) {
           </div>
         ) : null}
       </aside>
-    </div>
+    </dialog>
   );
 }
 

@@ -9,6 +9,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { useI18n } from '../../i18n/index.js';
 
 const TONE_CLASSES = {
   success: {
@@ -34,13 +35,13 @@ const TONE_CLASSES = {
 };
 
 const CATEGORY_LABELS = {
-  account: '账号',
-  import: '导入',
-  'developer-api': 'API',
-  ticket: '工单',
-  cache: '缓存',
-  ops: '自动化',
-  system: '系统',
+  account: ['账号', 'Account'],
+  import: ['导入', 'Import'],
+  'developer-api': ['API', 'API'],
+  ticket: ['工单', 'Support'],
+  cache: ['缓存', 'Cache'],
+  ops: ['自动化', 'Automation'],
+  system: ['系统', 'System'],
 };
 
 async function copyText(text) {
@@ -80,13 +81,13 @@ function NotificationIcon({ type }) {
   return <Info size={16} className={className} />;
 }
 
-function formatNotificationTime(value) {
+function formatNotificationTime(value, locale) {
   const date = new Date(value || Date.now());
   if (Number.isNaN(date.getTime())) {
     return '';
   }
 
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat(locale, {
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
@@ -112,6 +113,8 @@ export default function NotificationCenter({
   onDismiss,
   onClearRead,
 }) {
+  const { locale, isEnglish } = useI18n();
+  const label = (zh, en) => isEnglish ? en : zh;
   const [open, setOpen] = useState(false);
   const [copiedId, setCopiedId] = useState(null);
   const [suppressedAutoOpenId, setSuppressedAutoOpenId] = useState(null);
@@ -149,10 +152,10 @@ export default function NotificationCenter({
           <div className="flex items-center justify-between gap-3 border-b border-zinc-200 bg-slate-50 px-4 py-3 dark:border-zinc-800 dark:bg-zinc-900">
             <div>
               <div className="text-sm font-black uppercase tracking-wider text-slate-800 dark:text-zinc-100">
-                通知中心
+                {label('通知中心', 'Notifications')}
               </div>
               <div className="mt-0.5 text-[11px] text-slate-500 dark:text-zinc-500">
-                {unreadCount > 0 ? `${unreadCount} 条未读` : '暂无未读'}
+                {unreadCount > 0 ? label(`${unreadCount} 条未读`, `${unreadCount} unread`) : label('暂无未读', 'No unread notifications')}
               </div>
             </div>
             <div className="flex items-center gap-1">
@@ -162,14 +165,14 @@ export default function NotificationCenter({
                 disabled={!hasNotifications || unreadCount === 0}
                 className="border border-zinc-200 px-2 py-1 text-[11px] font-bold text-slate-600 transition-colors hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
               >
-                全部已读
+                {label('全部已读', 'Mark all as read')}
               </button>
               <button
                 type="button"
                 onClick={onClearRead}
                 disabled={!notifications.some((item) => item.readAt)}
                 className="border border-zinc-200 p-1.5 text-slate-500 transition-colors hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-400 dark:hover:bg-zinc-800"
-                aria-label="清理已读通知"
+                aria-label={label('清理已读通知', 'Clear read notifications')}
               >
                 <Trash2 size={13} />
               </button>
@@ -180,7 +183,7 @@ export default function NotificationCenter({
                   setOpen(false);
                 }}
                 className="border border-zinc-200 p-1.5 text-slate-500 transition-colors hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-400 dark:hover:bg-zinc-800"
-                aria-label="关闭通知中心"
+                aria-label={label('关闭通知中心', 'Close notifications')}
               >
                 <X size={13} />
               </button>
@@ -190,7 +193,7 @@ export default function NotificationCenter({
           <div className="max-h-[min(30rem,60vh)] overflow-y-auto">
             {!hasNotifications ? (
               <div className="px-4 py-8 text-center text-sm text-slate-500 dark:text-zinc-500">
-                关键操作状态会保留在这里。
+                {label('暂无通知', 'No notifications yet')}
               </div>
             ) : (
               notifications.map((notification) => {
@@ -209,18 +212,18 @@ export default function NotificationCenter({
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-sm font-bold text-slate-800 dark:text-zinc-100">
-                            {notification.title || '通知'}
+                            {notification.title || label('通知', 'Notification')}
                           </span>
                           {unread && <span className={`h-1.5 w-1.5 ${tone.dot}`} />}
                           <span className="border border-zinc-200 px-1.5 py-0.5 text-[10px] font-bold uppercase text-slate-500 dark:border-zinc-700 dark:text-zinc-400">
-                            {CATEGORY_LABELS[notification.category] || '系统'}
+                            {label(...(CATEGORY_LABELS[notification.category] || CATEGORY_LABELS.system))}
                           </span>
                         </div>
                         <p className="mt-1 whitespace-pre-wrap break-words text-xs leading-5 text-slate-600 dark:text-zinc-400">
                           {notification.message}
                         </p>
                         <div className="mt-2 flex flex-wrap items-center gap-2 text-[10px] text-slate-400 dark:text-zinc-500">
-                          <span>{formatNotificationTime(notification.updatedAt || notification.createdAt)}</span>
+                          <span>{formatNotificationTime(notification.updatedAt || notification.createdAt, locale)}</span>
                           {notification.source ? <span>{notification.source}</span> : null}
                         </div>
                         {(notification.diagnosticText || notification.actions?.length > 0) && (
@@ -258,14 +261,14 @@ export default function NotificationCenter({
                             onClick={() => onMarkRead(notification.id)}
                             className="border border-zinc-200 px-2 py-1 text-[10px] font-bold text-slate-500 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-400 dark:hover:bg-zinc-800"
                           >
-                            已读
+                            {label('已读', 'Mark as read')}
                           </button>
                         )}
                         <button
                           type="button"
                           onClick={() => onDismiss(notification.id)}
                           className="border border-zinc-200 p-1 text-slate-400 hover:bg-zinc-100 hover:text-red-500 dark:border-zinc-700 dark:hover:bg-zinc-800"
-                          aria-label="移除通知"
+                          aria-label={label('移除通知', 'Dismiss notification')}
                         >
                           <X size={12} />
                         </button>
@@ -291,7 +294,7 @@ export default function NotificationCenter({
           setOpen(true);
         }}
         className="relative inline-flex h-12 w-12 items-center justify-center border border-zinc-300 bg-white text-slate-700 shadow-xl transition-colors hover:border-endfield-yellow hover:text-slate-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200"
-        aria-label="打开通知中心"
+        aria-label={label('打开通知中心', 'Open notifications')}
         aria-expanded={visible}
       >
         <Bell size={19} />

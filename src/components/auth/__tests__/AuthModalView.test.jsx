@@ -1,9 +1,11 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import AuthModalView from '../AuthModalView.jsx';
 
 const originalScrollIntoView = Element.prototype.scrollIntoView;
+const originalShowModal = HTMLDialogElement.prototype.showModal;
+const originalClose = HTMLDialogElement.prototype.close;
 
 vi.mock('../../../i18n/index.js', () => ({
   useI18n: () => ({ isEnglish: false }),
@@ -83,8 +85,16 @@ function createProps(overrides = {}) {
   };
 }
 
+beforeEach(() => {
+  HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
+  HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); };
+});
+
 afterEach(() => {
+  cleanup();
   Element.prototype.scrollIntoView = originalScrollIntoView;
+  HTMLDialogElement.prototype.showModal = originalShowModal;
+  HTMLDialogElement.prototype.close = originalClose;
   vi.restoreAllMocks();
 });
 
@@ -95,7 +105,8 @@ describe('AuthModalView responsive registration layout', () => {
     const dialog = screen.getByRole('dialog', { name: 'REGISTER' });
     const scrollRegion = screen.getByTestId('auth-modal-scroll-region');
 
-    expect(dialog).toHaveClass('app-modal-panel');
+    expect(dialog).toHaveAttribute('open');
+    expect(scrollRegion.closest('.app-modal-panel')).toBe(dialog.firstElementChild);
     expect(scrollRegion).toHaveClass('p-4', 'sm:p-6');
     expect(scrollRegion).not.toHaveClass('overflow-y-auto');
     expect(screen.getByText('注册后可以先进入网站使用；邮箱验证可稍后在设置页完成。')).toBeInTheDocument();

@@ -123,7 +123,9 @@ function MobileLayout({ onOAuthSessionSynced, onRetryPersonalData }) {
             <Route path="dashboard" element={<Navigate to={getMobilePathForTab('details')} replace />} />
             <Route path="simulator" element={<MobileSimulatorView />} />
             <Route path="settings" element={<MobileSettingsView />} />
-            <Route path="developer-api" element={<DeveloperApiDocsPage />} />
+            <Route path="developer-api" element={
+              <div className="min-h-0 flex-1 overflow-y-auto pb-24"><DeveloperApiDocsPage /></div>
+            } />
             <Route path="about" element={<MobileAboutView />} />
             <Route
               path="lottery-contacts"

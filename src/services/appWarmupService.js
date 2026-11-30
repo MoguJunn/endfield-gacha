@@ -10,6 +10,7 @@ const routePreloaders = {
   about: () => import('../components/AboutPanel'),
   tickets: () => import('../components/TicketPanel'),
   admin: () => import('../components/AdminPanel'),
+  mobileHome: () => import('../mobile/views/MobileHomeView.jsx'),
   mobileOverview: () => import('../mobile/views/MobileOverviewView'),
   mobileDetails: () => import('../mobile/views/MobileDashboardView'),
   mobileStats: () => import('../mobile/views/MobileStatsView'),
@@ -52,7 +53,10 @@ export function preloadRouteOnIntent(routeId) {
       routeId,
       Promise.resolve()
         .then(preload)
-        .catch(() => null)
+        .catch(() => {
+          routeWarmupPromises.delete(routeId);
+          return null;
+        })
     );
   }
 

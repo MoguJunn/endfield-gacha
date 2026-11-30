@@ -67,7 +67,7 @@ export default function HomeLandingHeader({
   const page = (desktop, phone = desktop) => `${mobile ? `/m/${phone}` : `/${desktop}`}${experienceQuery}`;
   const panel = (id) => `${home}?${mobile ? 'home-demo=unified&' : ''}panel=${id}`;
   const username = buildUsernameHandle(user, user?.email?.split('@')[0]);
-  const identity = role === 'super_admin' ? 'SUPER-ENDMIN' : role === 'admin' ? 'ENDMIN' : 'GUEST';
+  const identity = role === 'super_admin' ? 'SUPER-ENDMIN' : user ? 'ENDMIN' : 'GUEST';
   const themeOptions = [
     { value: 'system', label: tt('跟随系统', 'Follow system'), icon: Monitor },
     { value: 'light', label: tt('浅色', 'Light'), icon: Sun },
@@ -237,7 +237,12 @@ export default function HomeLandingHeader({
                 {content}
               </a>
             ) : (
-              <Link key={label} to={href} aria-haspopup={opensDialog ? 'dialog' : undefined} onClick={(event) => {
+              <Link key={label} to={href}
+                state={href === panel('schedule') ? { returnFromSchedule: true } : undefined}
+                aria-haspopup={opensDialog ? 'dialog' : undefined} onClick={(event) => {
+                if (href === panel('schedule')) {
+                  root.current?.querySelector(`[aria-controls="hl-menu-${group.id}"]`)?.focus();
+                }
                 close();
                 if (!mobile && onOpenMessages && href === panel('bulletin')) {
                   event.preventDefault();

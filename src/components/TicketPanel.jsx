@@ -87,9 +87,11 @@ const TicketPanel = React.memo(({ user, userRole, showToast, addDurableNotificat
       showToast?.(tt('工单提交成功', 'Ticket submitted successfully'), 'success');
       setShowCreateForm(false);
       await loadTickets();
+      return true;
     } catch (error) {
       setActionError(`${tt('提交工单失败', 'Failed to submit ticket')}: ${error.message}`);
       showToast?.(`${tt('提交工单失败', 'Failed to submit ticket')}: ${error.message}`, 'error');
+      return false;
     }
   }, [loadTickets, showToast, tt]);
 

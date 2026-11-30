@@ -211,11 +211,15 @@ export default function DesktopHomeDemo({ mobile = false, unreadCount = 0, onOpe
     navigate({ pathname: mobile ? '/m' : '/', search: query.toString() }, { replace: true });
   };
   const closePanel = () => {
+    if (panel === 'schedule' && location.state?.returnFromSchedule) {
+      navigate(-1);
+      return;
+    }
     const query = new URLSearchParams(location.search);
     query.delete('panel');
     query.delete('notice-category');
     query.delete('notice-id');
-    navigate({ pathname: mobile ? '/m' : '/', search: query.toString() }, { replace: true });
+    navigate({ pathname: mobile ? '/m' : '/', search: query.toString(), hash: location.hash }, { replace: true });
   };
   const openMessages = (category, noticeId) => {
     if (!mobile) return onOpenMessages?.(category, noticeId);

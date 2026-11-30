@@ -1,6 +1,6 @@
 import React from 'react';
 import { Monitor, Smartphone } from 'lucide-react';
-import { resolvePlatformPath } from '../../constants/appRoutes';
+import { isMobileAppPath, resolvePlatformPath } from '../../constants/appRoutes';
 import { useI18n } from '../../i18n/index.js';
 import { useDeviceDetection } from '../../hooks/useDeviceDetection.js';
 
@@ -11,11 +11,7 @@ import { useDeviceDetection } from '../../hooks/useDeviceDetection.js';
 function PlatformSwitcher({ variant = 'button', className = '', label }) {
   const { t, isEnglish } = useI18n();
   const { isMobile, setPreference } = useDeviceDetection();
-  const currentPlatform = window.location.pathname.startsWith('/m') ? 'mobile' : 'desktop';
-
-  const resolveTargetPath = (targetPlatform) => {
-    return resolvePlatformPath(window.location.pathname, targetPlatform);
-  };
+  const currentPlatform = isMobileAppPath(window.location.pathname) ? 'mobile' : 'desktop';
 
   const handleSwitch = (targetPlatform) => {
     if (
@@ -29,11 +25,8 @@ function PlatformSwitcher({ variant = 'button', className = '', label }) {
     )
       return;
     setPreference(targetPlatform);
-    const basePath = window.location.origin;
-    const targetPath = resolveTargetPath(targetPlatform);
-    const search = window.location.search || '';
-    const hash = window.location.hash || '';
-    window.location.replace(basePath + targetPath + search + hash);
+    const { origin, pathname, search, hash } = window.location;
+    window.location.replace(origin + resolvePlatformPath(pathname, targetPlatform, { search, hash }));
   };
 
   if (variant === 'menu-item') {

@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { ACCOUNT_RECOVERY_QQ_GROUP, ENGLISH_COMMUNITY_DISCORD_URL } from '../../constants/community';
 import { useI18n } from '../../i18n/index.js';
+import useModalDialog from '../../hooks/useModalDialog.js';
 import AuthCaptchaBox from '../captcha/AuthCaptchaBox.jsx';
 
 export default function AuthModalView({
@@ -84,6 +85,7 @@ export default function AuthModalView({
   username,
 }) {
   const { isEnglish } = useI18n();
+  const dialogRef = useModalDialog(true);
   const tt = React.useCallback((zh, en) => (isEnglish ? en : zh), [isEnglish]);
   const hasOAuthProviders = mode === 'login' && Array.isArray(oauthProviders) && oauthProviders.length > 0;
   const recoveryRequestTypeLabel =
@@ -109,16 +111,14 @@ export default function AuthModalView({
   }, [captchaReady, mode]);
 
   return (
-    <div
-      className="app-modal-backdrop auth-modal-backdrop-enter fixed inset-0 z-[80] bg-black/65 backdrop-blur-sm"
-      onClick={onClose}
+    <dialog ref={dialogRef}
+      className="app-modal-backdrop auth-modal-backdrop-enter fixed inset-0 m-0 h-full max-h-none w-full max-w-none bg-black/65 backdrop-blur-sm [&:not([open])]:hidden"
+      aria-labelledby="auth-modal-title"
+      onClick={event => { if (event.target === event.currentTarget) onClose(); }}
+      onCancel={event => { event.preventDefault(); onClose(); }}
     >
       <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="auth-modal-title"
         className="app-modal-panel auth-modal-panel-enter w-full max-w-lg rounded-none border border-zinc-200 bg-white shadow-2xl dark:border-zinc-800 dark:bg-zinc-900"
-        onClick={(event) => event.stopPropagation()}
       >
         <div className="app-modal-header border-b-4 border-endfield-yellow bg-gradient-to-r from-zinc-900 to-zinc-800 p-4 text-white dark:from-zinc-950 dark:to-zinc-900 sm:p-6">
           <div className="absolute inset-0 opacity-10 pointer-events-none">
@@ -864,6 +864,6 @@ export default function AuthModalView({
           </p>
         </div>}
       </div>
-    </div>
+    </dialog>
   );
 }

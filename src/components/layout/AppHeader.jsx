@@ -214,7 +214,7 @@ export default function AppHeader({
                       {buildUsernameHandle(user, user.email?.split('@')[0])}
                     </span>
                     <span className="text-[9px] text-amber-600 dark:text-endfield-yellow uppercase tracking-[0.15em] font-mono leading-tight mt-0.5">
-                      {userRole === 'super_admin' ? 'SUPER-ENDMIN' : userRole === 'admin' ? 'ENDMIN' : 'GUEST'}
+                      {userRole === 'super_admin' ? 'SUPER-ENDMIN' : 'ENDMIN'}
                     </span>
                   </div>
                   <button

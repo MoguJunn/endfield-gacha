@@ -5,6 +5,16 @@ import { LANGUAGE_OPTIONS, useI18n } from '../../i18n/index.js';
 function LocaleSwitcher({ className = '', compact = false, variant = 'default' }) {
   const { locale, localeMode, setLocale, t } = useI18n();
 
+  if (variant === 'mobile-header') {
+    return (
+      <select aria-label={t('language.switcher')} value={localeMode || locale}
+        onChange={event => setLocale(event.target.value)}
+        className="h-8 max-w-20 rounded-full border border-zinc-200 bg-white px-1 text-xs font-bold text-slate-700 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
+        {LANGUAGE_OPTIONS.map(option => <option key={option.value} value={option.value}>{t(`language.option.${option.key}`)}</option>)}
+      </select>
+    );
+  }
+
   if (variant === 'header') {
     return (
       <div className={`inline-flex items-center rounded-full border border-zinc-200/80 bg-white/80 p-0.5 backdrop-blur-md dark:border-white/10 dark:bg-black/30 ${className}`.trim()}>
