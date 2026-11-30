@@ -1,4 +1,5 @@
 import { constants, createHash, createPrivateKey, createPublicKey, sign } from 'node:crypto';
+import { buildAkegfEndfieldFromHistory, validateAkegfArchive } from '../../src/utils/akegf.js';
 import { buildAkegfSignaturePayload, verifyAkegfSignedText } from '../../src/utils/akegfSignature.js';
 import { AKEGF_ARCHIVE_STORAGE_LIMIT } from '../../src/utils/akegfFormat.js';
 import { WorkbenchError } from './dataWorkbench.js';
@@ -18,15 +19,29 @@ function fetchRegistryKey(url, options) {
   return fetch(new URL(new URL(url).pathname, relay).href, options);
 }
 
-function signingConfigured() {
+export function isAkegfSigningConfigured() {
   return Boolean(process.env.AKEGF_EXPORT_PROVIDER && process.env.AKEGF_PRIVATE_KEY_PEM);
 }
 
 export async function resignAkegfArchive(source) {
-  if (!signingConfigured()) throw new WorkbenchError('akegf_signing_unavailable', '本站签名导出尚未启用。', 503);
+  if (!isAkegfSigningConfigured()) throw new WorkbenchError('akegf_signing_unavailable', '本站签名导出尚未启用。', 503);
   const prior = await verifyAkegfSignedText(source, { fetcher: fetchRegistryKey });
   if (prior.status === 'directory_unavailable') throw new WorkbenchError('akegf_directory_unavailable', 'AKEGF 公钥目录暂时无法访问。', 503);
   if (prior.status !== 'verified') throw new WorkbenchError('akegf_source_unverified', '原档案未通过重新验签。', 422);
+  return signEndfield(prior.archive.endfield);
+}
+
+export async function signAkegfHistory(history, pools, { english = false } = {}) {
+  const endfield = buildAkegfEndfieldFromHistory(history, pools);
+  try {
+    validateAkegfArchive({ info: { version: 'v1.1' }, endfield }, { english });
+  } catch (error) {
+    throw new WorkbenchError('akegf_history_invalid', error.message, 422);
+  }
+  return signEndfield(endfield, { maxBytes: AKEGF_ARCHIVE_STORAGE_LIMIT });
+}
+
+async function signEndfield(endfield, { maxBytes = Infinity } = {}) {
   const provider = process.env.AKEGF_EXPORT_PROVIDER;
   if (provider === 'akegf-example' || !/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$(?![\s\S])/.test(provider)) {
     throw new WorkbenchError('akegf_signing_unavailable', '本站签名配置无效。', 503);
@@ -37,7 +52,7 @@ export async function resignAkegfArchive(source) {
     if (key.asymmetricKeyType !== 'rsa' || ![2048, 3072, 4096].includes(key.asymmetricKeyDetails.modulusLength)) throw new Error('unsupported key');
     const kid = createHash('sha256').update(createPublicKey(key).export({ type: 'spki', format: 'der' })).digest('base64url');
     const archive = { info: { version: 'v1.2', export_app: 'Endfield Gacha Analyzer', export_provider: provider, export_timestamp: Date.now() },
-      endfield: prior.archive.endfield };
+      endfield };
     const signature = sign('sha256', buildAkegfSignaturePayload(archive), {
       key, padding: constants.RSA_PKCS1_PSS_PADDING, saltLength: 32,
     });
@@ -45,6 +60,9 @@ export async function resignAkegfArchive(source) {
     text = JSON.stringify(archive);
   } catch {
     throw new WorkbenchError('akegf_signing_unavailable', '本站签名配置无效。', 503);
+  }
+  if (Buffer.byteLength(text) > maxBytes) {
+    throw new WorkbenchError('akegf_export_too_large', '签名档案超过 2 MiB，请按账号、卡池或日期分批导出。', 413);
   }
   const result = await verifyAkegfSignedText(text, { fetcher: fetchRegistryKey });
   if (result.status === 'directory_unavailable') throw new WorkbenchError('akegf_directory_unavailable', 'AKEGF 公钥目录暂时无法访问。', 503);
@@ -93,7 +111,7 @@ export async function handleAkegfArchiveRequest(db, ownerId, req, url, res) {
   if (req.method === 'GET' && digest === null) {
     const { data, error } = await db.from(TABLE).select(METADATA).eq('user_id', ownerId).order('saved_at', { ascending: false }).limit(20);
     if (error) throw error;
-    return res.status(200).json({ success: true, archives: data, signingConfigured: signingConfigured() });
+    return res.status(200).json({ success: true, archives: data, signingConfigured: isAkegfSigningConfigured() });
   }
   if (req.method === 'GET') {
     const { data, error } = await db.from(TABLE).select('archive_text').eq('user_id', ownerId).eq('digest', digest).maybeSingle();

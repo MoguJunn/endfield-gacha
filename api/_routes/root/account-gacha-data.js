@@ -8,6 +8,7 @@ import {
 } from '../../../src/utils/cloudDataWriteRows.js';
 import {
   buildGameAccountKey,
+  isGameAccountSelectionMatch,
   normalizeGameAccountRegion,
   normalizeGameAccountServerId,
 } from '../../../src/utils/gameAccountMetadata.js';
@@ -22,6 +23,7 @@ import { serverLogger } from '../../_lib/serverLogger.js';
 import { validateWorkbenchPoolOperations } from '../../../shared/workbenchPoolAvailability.js';
 import { projectPersonalAnalysisPoolLabels } from '../../../shared/statisticsPoolLabels.js';
 import { MERGED_UP_AVERAGE_VERSION } from '../../../src/utils/mergedUpAverage.js';
+import { getPoolsForGroupType, parsePoolGroupId } from '../../../src/utils/poolGroupUtils.js';
 
 const PAGE_SIZE = 1000;
 const MAX_PAGES = 500;
@@ -1140,24 +1142,26 @@ async function handleLoadTransientPersonalAnalysis(url, res, dbClient, authResul
   });
 }
 
-async function loadHistoryPageForUser(adminClient, userId, page) {
-    const from = page * PAGE_SIZE;
-    const to = from + PAGE_SIZE - 1;
-    const { data, error } = await adminClient
-      .from('history')
-    .select(HISTORY_READ_COLUMNS)
-      .eq('user_id', userId)
-      .order('record_id', { ascending: true })
-      .range(from, to);
+function filterHistoryExportQuery(query, filters) {
+  if (filters.gameUid) query = query.eq('game_uid', filters.gameUid);
+  if (filters.start) query = query.gte('timestamp', filters.start);
+  if (filters.end) query = query.lt('timestamp', filters.end);
+  return query;
+}
 
-    if (error) {
-      throw error;
-    }
+async function loadHistoryPageForUser(adminClient, userId, page, filters) {
+  const from = page * PAGE_SIZE;
+  const query = adminClient.from('history').select(HISTORY_READ_COLUMNS).eq('user_id', userId);
+  const { data, error } = await filterHistoryExportQuery(query, filters)
+    .order('record_id', { ascending: true })
+    .order('id', { ascending: true })
+    .range(from, from + PAGE_SIZE - 1);
 
+  if (error) throw error;
   return Array.isArray(data) ? data : [];
 }
 
-async function loadHistoryPagesForUser(adminClient, userId, pageCount) {
+async function loadHistoryPagesForUser(adminClient, userId, pageCount, filters) {
   const pages = Array.from({ length: pageCount });
   let nextPage = 0;
 
@@ -1165,7 +1169,7 @@ async function loadHistoryPagesForUser(adminClient, userId, pageCount) {
     while (nextPage < pageCount) {
       const page = nextPage;
       nextPage += 1;
-      pages[page] = await loadHistoryPageForUser(adminClient, userId, page);
+      pages[page] = await loadHistoryPageForUser(adminClient, userId, page, filters);
     }
   };
 
@@ -1174,32 +1178,116 @@ async function loadHistoryPagesForUser(adminClient, userId, pageCount) {
   return pages.flat();
 }
 
-async function loadAllHistoryForUser(adminClient, userId) {
-  const { count, error: countError } = await adminClient
+async function loadAllHistoryForUser(adminClient, userId, filters = {}) {
+  const query = adminClient
     .from('history')
     .select('record_id', { count: 'exact', head: true })
     .eq('user_id', userId);
+  const { count, error: countError } = await filterHistoryExportQuery(query, filters);
 
   if (countError) {
     throw countError;
   }
 
   const totalRows = Math.max(0, Number(count) || 0);
-  if (totalRows === 0) {
-      return {
-      rows: [],
-        truncated: false,
-      };
-  }
+  if (totalRows === 0) return { rows: [], truncated: false, totalRows };
 
   const totalPages = Math.ceil(totalRows / PAGE_SIZE);
   const pageCount = Math.min(totalPages, MAX_PAGES);
-  const rows = await loadHistoryPagesForUser(adminClient, userId, pageCount);
+  const rows = await loadHistoryPagesForUser(adminClient, userId, pageCount, filters);
 
   return {
     rows,
     truncated: totalPages > MAX_PAGES,
+    totalRows,
   };
+}
+
+async function handleSignedAkegfExport(url, res, db, userId, useAdminFeatures) {
+  const expectedOwner = url.searchParams.get('expectedOwnerId');
+  if (!expectedOwner) return sendError(res, 400, '缺少导出账号。', 'akegf_export_owner_required');
+  if (expectedOwner !== userId) return sendError(res, 409, '账号已切换，请重新选择导出范围。', 'akegf_export_owner_changed');
+  const { isAkegfSigningConfigured, signAkegfHistory } = await import('../../_lib/akegfArchives.js');
+  if (!useAdminFeatures || !isAkegfSigningConfigured()) return sendError(res, 503, '本站签名导出尚未启用。', 'akegf_signing_unavailable');
+
+  const accountKey = url.searchParams.get('accountKey') || '';
+  const poolId = url.searchParams.get('poolId') || '';
+  const group = parsePoolGroupId(poolId);
+  const start = url.searchParams.get('start') || '';
+  const end = url.searchParams.get('end') || '';
+  const validDate = value => !value || (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) &&
+    Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value);
+  if (accountKey.length > 320 || poolId.length > 160 || !validDate(start) || !validDate(end) || (start && end && start >= end)) {
+    return sendError(res, 400, '导出范围或日期无效。', 'akegf_export_invalid_filters');
+  }
+
+  const revision = await loadPersonalAnalysisOwnerState(db, userId);
+  const { rows, truncated, totalRows } = await loadAllHistoryForUser(db, userId, {
+    gameUid: accountKey.split('::', 1)[0], start, end,
+  });
+  if (truncated) return sendError(res, 413, '流水过多，请按账号或日期分批导出。', 'akegf_export_too_large');
+  if (rows.length !== totalRows) return sendError(res, 409, '抽卡记录读取不完整，请重新导出。', 'history_revision_changed');
+  const accountRows = accountKey ? rows.filter(row => isGameAccountSelectionMatch({
+    ...row, serverId: row.server_scope === 'legacy' ? row.server_id : row.server_scope,
+  }, accountKey)) : rows;
+  if (!accountRows.length) return sendError(res, 404, '所选条件下无数据可导出。', 'akegf_export_empty');
+  const requestedPoolIds = accountRows.map(row => row.pool_id);
+  if (!group && poolId) requestedPoolIds.push(poolId);
+  const [catalog, poolAliases] = await Promise.all([
+    db.rpc('get_app_visible_pools'),
+    resolvePoolAliasMap(db, requestedPoolIds, 'official_api'),
+  ]);
+  if (catalog.error) throw catalog.error;
+  const pools = (catalog.data || []).map(pool => ({ ...pool, id: pool.pool_id || pool.id, isLimitedWeapon: pool.is_limited_weapon ?? pool.isLimitedWeapon }));
+  const allowedPools = group && group.type !== 'all'
+    ? new Set(getPoolsForGroupType(pools, group).map(pool => pool.id))
+    : !group && poolId ? new Set([resolveAliasValue(poolAliases, poolId)]) : null;
+  const selected = accountRows.filter(row => !allowedPools || allowedPools.has(resolveAliasValue(poolAliases, row.pool_id)));
+  // Keep each RPC result below the PostgREST row cap.
+  const evidence = new Map();
+  for (let offset = 0; offset < selected.length; offset += 500) {
+    const { data, error } = await db.rpc('get_akegf_official_history_evidence', {
+      p_owner: userId, p_ids: selected.slice(offset, offset + 500).map(row => String(row.id)),
+    });
+    if (error) throw error;
+    for (const row of data) evidence.set(row.history_id, row);
+  }
+  const currentRevision = await loadPersonalAnalysisOwnerState(db, userId);
+  const scopeChanged = selected.some(row => {
+    const match = evidence.get(String(row.id))?.history_record;
+    return match && (['pool_id', 'game_uid', 'server_scope', 'region'].some(field => row[field] !== match[field])
+      || Date.parse(row.timestamp) !== Date.parse(match.timestamp));
+  });
+  if (revision.historyRevision !== currentRevision.historyRevision || scopeChanged) {
+    return sendError(res, 409, '读取期间抽卡记录发生变化，请重新导出。', 'history_revision_changed');
+  }
+  if (!selected.length) return sendError(res, 404, '所选条件下无数据可导出。', 'akegf_export_empty');
+  if (!evidence.size) return sendError(res, 422, '所选范围内没有可核对来源的官方流水。可改用 v1.1 导出。', 'akegf_export_no_verified_history');
+  const verifiedRows = selected.map(row => evidence.get(String(row.id))).filter(Boolean);
+  const characterAliases = await resolveCharacterAliasMap(db, verifiedRows.map(match => match.history_record.character_id), 'official_api');
+  const verified = verifiedRows.map(({ item_type: itemType, raw_min: raw, history_record: row }) => {
+    const recordType = itemType === 'character' ? 'char' : itemType === 'weapon' ? 'weapon' : undefined;
+    const kind = row.special_type !== 'gift' ? 'draw'
+      : recordType === 'weapon' ? 'gift_weapon'
+        : recordType === 'char' && row.item_name?.endsWith('的信物') ? 'gift_operator_token' : 'unknown';
+    return {
+      ...row,
+      kind,
+      record_type: recordType,
+      pool_id: resolveAliasValue(poolAliases, row.pool_id),
+      character_id: resolveAliasValue(characterAliases, row.character_id),
+      rarity: row.special_type === 'gift' ? raw.quality : row.rarity,
+      is_free: raw.isFree ?? (row.is_free === true ? true : undefined),
+      is_new: raw.isNew ?? (row.is_new === true ? true : undefined),
+    };
+  });
+  try {
+    const archiveText = await signAkegfHistory(verified, pools, { english: normalizeAnalysisLocale(url.searchParams.get('locale')) === 'en-US' });
+    return res.status(200).json({ success: true, archiveText, skippedCount: selected.length - verified.length });
+  } catch (error) {
+    if (error.name !== 'WorkbenchError') throw error;
+    return sendError(res, error.status, error.message, error.code);
+  }
 }
 
 async function loadHistorySeqKeysForUser(adminClient, userId, { gameUid = '', serverId = '', region = '' } = {}) {
@@ -1845,6 +1933,15 @@ export default async function accountGachaDataHandler(req, res) {
       return;
     }
     const useAdminFeatures = Boolean(adminClient);
+    const url = getRequestUrl(req);
+    const mode = url.searchParams.get('mode');
+    if (mode === 'akegf-export') {
+      if (req.method !== 'GET') {
+        res.setHeader('Allow', 'GET');
+        return sendError(res, 405, 'Method not allowed', 'method_not_allowed');
+      }
+      return await handleSignedAkegfExport(url, res, dbClient, authResult.user.id, useAdminFeatures);
+    }
 
     if (req.method === 'POST') {
       const body = parseRequestBody(req);
@@ -1887,8 +1984,6 @@ export default async function accountGachaDataHandler(req, res) {
       return;
     }
 
-    const url = getRequestUrl(req);
-    const mode = url.searchParams.get('mode');
     if (mode === 'simulator-inheritance') {
       await handleLoadSimulatorInheritance(url, res, dbClient, authResult);
       return;

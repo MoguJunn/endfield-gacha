@@ -102,6 +102,7 @@ export default function DataExportOptionsModal({
   onExportEndgachaKwerTopPlainJSON,
   onExportEndgachaKwerTopPlainTXT,
   onExportAkegf,
+  onExportAkegfSigned,
 }) {
   const { t, isEnglish } = useI18n();
   const [completedActionId, setCompletedActionId] = useState(null);
@@ -434,6 +435,15 @@ export default function DataExportOptionsModal({
               disabled={!canExport}
               accent="green"
               {...commonCompletedProps('akegf', [{ label: t('akegf.standard'), href: AKEGF_HOME }])}
+            />}
+            {onExportAkegfSigned && <ExportActionCard
+              icon={FileJson}
+              title={t('akegf.downloadSigned')}
+              badge={t('akegf.officialHistoryOnly')}
+              onClick={() => runExportAction('akegf_signed', onExportAkegfSigned)}
+              disabled={!canExport}
+              accent="green"
+              {...commonCompletedProps('akegf_signed', [{ label: t('akegf.standard'), href: AKEGF_HOME }])}
             />}
           </div>
         </div>

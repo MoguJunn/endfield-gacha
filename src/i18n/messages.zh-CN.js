@@ -1036,6 +1036,8 @@ const messages = {
   "akegf.previewTitle": "AKEGF 档案预览",
   "akegf.unverified": "未验证 · 此档案仅在当前会话显示，关闭后即清除。",
   "akegf.download": "导出 AKEGF v1.1",
+  "akegf.downloadSigned": "导出 AKEGF v1.2（本站签名）",
+  "akegf.officialHistoryOnly": "仅包含已核对的官方流水",
   "akegf.accounts": "游戏角色（{count} 个）",
   "akegf.records": "{count} 条流水，其中 {draws} 次抽取",
   "akegf.cn": "国服",

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { strToU8, zipSync } from 'fflate';
 
 import { useDataExportImport } from '../useDataExportImport.js';
-import { loadAccountGachaData, loadAllAccountGachaHistoryForAccounts } from '../../../services/accountGachaDataService.js';
+import { exportSignedAkegfHistory, loadAccountGachaData, loadAllAccountGachaHistoryForAccounts } from '../../../services/accountGachaDataService.js';
 import { loadWorkbenchEntriesForExport, importWorkbenchEntries } from '../../../services/workbenchTransferService.js';
 import { importRescueSupplements } from '../../../services/rescueImportService.js';
 import { loadAllPoolsForCatalog } from '../../../services/poolReadService.js';
@@ -23,6 +23,7 @@ import {
 } from '../../../utils/dataExport.js';
 
 vi.mock('../../../services/accountGachaDataService.js', () => ({
+  exportSignedAkegfHistory: vi.fn(),
   loadAccountGachaData: vi.fn(),
   loadAllAccountGachaHistoryForAccounts: vi.fn(),
 }));
@@ -37,7 +38,8 @@ vi.mock('../../../services/workbenchTransferService.js', () => ({
   importWorkbenchEntries: vi.fn().mockResolvedValue({ saved: 1, skipped: 0 }),
 }));
 
-vi.mock('../../../utils/dataExport.js', () => ({
+vi.mock('../../../utils/dataExport.js', async (importOriginal) => ({
+  buildDateBoundary: (await importOriginal()).buildDateBoundary,
   normalizeExportOptions: vi.fn((options = {}, context = {}) => ({
     format: context.defaultFormat,
     poolFilter: options.poolFilter || 'all',
@@ -125,6 +127,25 @@ describe('useDataExportImport export', () => {
     await waitFor(() => expect(result.current.pendingImport?.ownerId).toBe('restored-owner'));
     expect(result.current.pendingImport.data.history).toHaveLength(1);
     expect(cloudSync.saveHistoryToCloud).not.toHaveBeenCalled();
+  });
+
+  it('downloads server-signed history with the selected filters and reports skipped records', async () => {
+    useAuthStore.setState({ user: { id: 'user-1' }, authResolved: true });
+    exportSignedAkegfHistory.mockResolvedValue({ archiveText: '{"info":{"version":"v1.2"}}', skippedCount: 2 });
+    const showToast = vi.fn();
+    const cloudSync = createCloudSync();
+    const { result } = renderHook(() => useDataExportImport({ showToast, cloudSync }));
+    await act(async () => expect(await result.current.handleExportAkegf({
+      poolFilter: 'current', accountFilter: 'specific', gameUid: 'game-1::server:3',
+      dateFrom: '2026-06-05', dateTo: '2026-06-05',
+    }, { signed: true })).toBe(true));
+    expect(exportSignedAkegfHistory).toHaveBeenCalledExactlyOnceWith({ expectedOwnerId: 'user-1',
+      accountKey: 'game-1::server:3', poolId: 'pool-1', locale: 'zh-CN',
+      start: new Date(2026, 5, 5).toISOString(), end: new Date(2026, 5, 6).toISOString() });
+    expect(URL.createObjectURL).toHaveBeenCalledOnce();
+    expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledOnce();
+    expect(showToast).toHaveBeenCalledWith(expect.stringContaining('已跳过 2 条'), 'warning');
+    expect(buildExportContent).not.toHaveBeenCalled();
   });
 
   it('keeps AKEGF in the current account session without creating an import draft', async () => {

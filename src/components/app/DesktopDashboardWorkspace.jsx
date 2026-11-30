@@ -12,6 +12,7 @@ import { resolveGameAccountServerTag } from '../../utils/gameAccountMetadata.js'
 import PersonalDataBoundary from './PersonalDataBoundary.jsx';
 import AccountServerLabelNotice from './AccountServerLabelNotice.jsx';
 import PoolSelector from '../pool/PoolSelector.jsx';
+import { isContributorDemoSessionActive } from '../../dev/contributorDemoMode.js';
 
 const DashboardView = lazy(() => import('../dashboard/DashboardView'));
 const RecordsView = lazy(() => import('../records/RecordsView'));
@@ -165,6 +166,7 @@ export default function DesktopDashboardWorkspace({
   const canQuickExport =
     (quickExportOptions.poolFilter !== 'specific' || Boolean(quickExportOptions.poolId)) &&
     (quickExportOptions.accountFilter !== 'specific' || Boolean(quickExportOptions.gameUid));
+  const canSignAkegf = user && handleExportAkegf && !isContributorDemoSessionActive();
   const runQuickExport = async (handler) => {
     if (!canQuickExport || typeof handler !== 'function') {
       return false;
@@ -285,6 +287,7 @@ export default function DesktopDashboardWorkspace({
               onExportEndgachaKwerTopPlainJSON={() => runQuickExport(handleExportEndgachaKwerTopPlainJSON)}
               onExportEndgachaKwerTopPlainTXT={() => runQuickExport(handleExportEndgachaKwerTopPlainTXT)}
               onExportAkegf={() => runQuickExport(handleExportAkegf)}
+              onExportAkegfSigned={canSignAkegf ? () => runQuickExport(options => handleExportAkegf(options, { signed: true })) : undefined}
             />
           </PersonalDataBoundary>
         </div>

@@ -139,6 +139,8 @@ export function normalizeOfficialImportRecord(record = {}, context = {}) {
   const seqId = normalizeText(firstDefined(record.seqId, record.seq_id));
   const sourceTimestamp = firstDefined(record.gachaTs, record.timestamp, record.gacha_ts);
   const timestamp = normalizeTimestamp(sourceTimestamp);
+  const sourceIsFree = firstDefined(record.isFree, record.is_free);
+  const sourceIsNew = firstDefined(record.isNew, record.is_new);
   const gameUid = normalizeText(firstDefined(record.gameUid, record.game_uid, context.gameUid, context.game_uid));
   const serverId = normalizeText(firstDefined(record.serverId, record.server_id, context.serverId, context.server_id));
   const region = normalizeText(firstDefined(record.region, context.region));
@@ -255,6 +257,8 @@ export function normalizeOfficialImportRecord(record = {}, context = {}) {
       poolVersion: rawPoolVersion ?? null,
       seqId: seqId || null,
       timestamp: sourceTimestamp ?? null,
+      ...(typeof sourceIsFree === 'boolean' ? { isFree: sourceIsFree } : {}),
+      ...(typeof sourceIsNew === 'boolean' ? { isNew: sourceIsNew } : {}),
       isInfoBook: record.isInfoBook === true || record.is_info_book === true,
     }),
   });

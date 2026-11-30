@@ -1,7 +1,9 @@
 // @vitest-environment node
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createHash, generateKeyPairSync } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { packInheritanceProjection, unpackInheritanceProjection } from '../../shared/simulator/historyCodec.js';
+import { verifyAkegfSignedText } from '../../src/utils/akegfSignature.js';
 import { PERSONAL_ANALYSIS_SCHEMA_VERSION } from '../_lib/personalAnalysisWorker.js';
 
 const mocks = vi.hoisted(() => ({
@@ -103,6 +105,10 @@ function createQuery(table, state) {
     }),
     lt: vi.fn((column, value) => {
       query.filters.push({ op: 'lt', column, value });
+      return query;
+    }),
+    gte: vi.fn((column, value) => {
+      query.filters.push({ op: 'gte', column, value });
       return query;
     }),
     or: vi.fn((value) => {
@@ -402,6 +408,59 @@ describe('/api/account-gacha-data', () => {
         id: 'user-1',
       },
     });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it('signs only matching official rows and round-trips the selected server with exact timestamps and sequence IDs', async () => {
+    const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const der = publicKey.export({ type: 'spki', format: 'der' });
+    const provider = 'site-fixture';
+    const descriptor = { provider, kid: createHash('sha256').update(der).digest('base64url'),
+      status: 'active', alg: 'PS256', public_key: der.toString('base64url') };
+    vi.stubEnv('AKEGF_EXPORT_PROVIDER', provider);
+    vi.stubEnv('AKEGF_PRIVATE_KEY_PEM', privateKey.export({ type: 'pkcs8', format: 'pem' }));
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(descriptor)));
+    const db = createAdminClient();
+    mocks.getSupabaseAdminClient.mockReturnValue(db);
+    const row = { ...db.__state.historyRows[0], server_id: '2', server_scope: '2', region: 'intl',
+      seq_id: '90071992547409931', timestamp: '2026-06-05T12:00:00.123Z' };
+    db.__state.historyRows = [row, { ...row, id: 3, seq_id: '2' }, { ...row, id: 4, server_id: '3', server_scope: '3' },
+      { ...row, id: 5, pool_id: 'unselected' }];
+    const rpc = db.rpc.getMockImplementation();
+    db.rpc.mockImplementation((name, params) => name === 'get_akegf_official_history_evidence'
+      ? Promise.resolve({ data: [{ history_id: '2', item_type: 'character', raw_min: { isFree: false }, history_record: row }] })
+      : rpc(name, params));
+    const res = createJsonResponseRecorder();
+    await accountGachaDataHandler(createRequest({ url: '/api/account-gacha-data?mode=akegf-export&expectedOwnerId=user-1' +
+      '&accountKey=game-1::server:2&poolId=special_official_001&start=2026-06-05T00:00:00.000Z&end=2026-06-06T00:00:00.000Z' }), res);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.skippedCount).toBe(1);
+    expect(db.rpc).toHaveBeenCalledWith('get_akegf_official_history_evidence', { p_owner: 'user-1', p_ids: ['2', '3'] });
+    expect(db.__state.selectCalls.find(call => call.table === 'history').filters).toEqual([
+      { op: 'eq', column: 'user_id', value: 'user-1' }, { op: 'eq', column: 'game_uid', value: 'game-1' },
+      { op: 'gte', column: 'timestamp', value: '2026-06-05T00:00:00.000Z' },
+      { op: 'lt', column: 'timestamp', value: '2026-06-06T00:00:00.000Z' },
+    ]);
+    await expect(verifyAkegfSignedText(res.body.archiveText)).resolves.toMatchObject({
+      status: 'verified', provider, archive: { endfield: [{ uid: 'game-1', region: 'global', server_id: '2', list: [{
+        kind: 'draw', record_type: 'char', seq_id: '90071992547409931', pool_id: 'special_official_001',
+        item_id: 'char_official_001', gacha_ts: Date.parse(row.timestamp), is_free: false,
+      }] }] },
+    });
+  });
+
+  it('rejects a signed export after the site account changes', async () => {
+    const db = createAdminClient();
+    mocks.getSupabaseAdminClient.mockReturnValue(db);
+    const res = createJsonResponseRecorder();
+    await accountGachaDataHandler(createRequest({ url: '/api/account-gacha-data?mode=akegf-export&expectedOwnerId=another-user' }), res);
+    expect(res.statusCode).toBe(409);
+    expect(res.body.code).toBe('akegf_export_owner_changed');
+    expect(db.from).not.toHaveBeenCalled();
   });
 
   it('only enables transient analysis without admin or through an explicit local flag', () => {

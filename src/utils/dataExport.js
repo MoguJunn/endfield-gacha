@@ -334,7 +334,7 @@ function getLegacyGameUidFromSelection(selectionValue) {
   return normalized.split('::', 1)[0] || normalized;
 }
 
-function buildDateBoundary(dateString, isEnd) {
+export function buildDateBoundary(dateString, isEnd) {
   if (!dateString) {
     return null;
   }

@@ -1085,6 +1085,8 @@ const messages = {
   "akegf.previewTitle": "AKEGF archive preview",
   "akegf.unverified": "Unverified · This archive is displayed for this session and cleared when closed.",
   "akegf.download": "Export AKEGF v1.1",
+  "akegf.downloadSigned": "Export site-signed AKEGF v1.2",
+  "akegf.officialHistoryOnly": "Verified official pulls only",
   "akegf.accounts": "Game characters ({count})",
   "akegf.records": "{count} records, including {draws} pulls",
   "akegf.cn": "China",

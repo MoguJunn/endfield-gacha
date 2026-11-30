@@ -29,6 +29,19 @@ function createAccountGachaDataError(data, response, fallbackMessage, fallbackCo
   throw error;
 }
 
+export async function exportSignedAkegfHistory(filters) {
+  if (isContributorDemoSessionActive()) throw createContributorDemoReadonlyError();
+  const headers = await buildAccountGachaHeaders();
+  const params = new URLSearchParams({ ...filters, mode: 'akegf-export' });
+  const { response, data } = await fetchJsonWithTimeout(`/api/account-gacha-data?${params}`, {
+    method: 'GET', credentials: 'same-origin', headers,
+  }, { label: 'akegf-export', timeoutMs: 65000, retries: 0 });
+  if (!response.ok || data?.success !== true || typeof data.archiveText !== 'string' || !data.archiveText) {
+    createAccountGachaDataError(data, response, '未收到已签名的 AKEGF 档案', 'akegf_export_failed');
+  }
+  return { archiveText: data.archiveText, skippedCount: data.skippedCount };
+}
+
 export async function loadAccountGachaData() {
   if (isContributorDemoSessionActive()) {
     const { getContributorDemoRuntimeHistory } = await import('../dev/contributorDemoRuntimeData.js');

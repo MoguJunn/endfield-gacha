@@ -112,7 +112,7 @@ function asUnsignedArchive(endfield) {
   return { info: { version: 'v1.1', export_app: 'Endfield Gacha Analyzer', export_timestamp: Date.now() }, endfield };
 }
 
-export function buildAkegfExportFromHistory(history, pools, options) {
+export function buildAkegfEndfieldFromHistory(history, pools) {
   const poolById = new Map(pools.map(pool => [pool.id ?? pool.pool_id, pool]));
   const accounts = new Map();
   for (const row of history) {
@@ -133,7 +133,11 @@ export function buildAkegfExportFromHistory(history, pools, options) {
     if (!group.account_uid && bindingId) group.account_uid = bindingId;
     group.list.push(toAkegfPull(row, poolById.get(row.poolId ?? row.pool_id)));
   }
-  return buildAkegfDownload([...accounts.values()], options);
+  return [...accounts.values()];
+}
+
+export function buildAkegfExportFromHistory(history, pools, options) {
+  return buildAkegfDownload(buildAkegfEndfieldFromHistory(history, pools), options);
 }
 
 export function buildAkegfDownload(endfield, options) {

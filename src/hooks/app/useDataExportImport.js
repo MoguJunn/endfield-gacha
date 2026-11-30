@@ -6,7 +6,7 @@ import {
   usePersonalAnalysisStore,
 } from '../../stores';
 import { supabase } from '../../supabaseClient';
-import { loadAllAccountGachaHistoryForAccounts } from '../../services/accountGachaDataService.js';
+import { exportSignedAkegfHistory, loadAllAccountGachaHistoryForAccounts } from '../../services/accountGachaDataService.js';
 import { applyCloudDataToStores } from '../../utils/cloudDataSync.js';
 import {
   buildImportedGameAccountMetadataEntries,
@@ -328,7 +328,41 @@ export function useDataExportImport({
     }
   }, [analysisAccounts, analysisAvailability, currentGameUid, currentPoolId, history, locale, ownerId, pools, setSyncing, showToast, triggerFileDownload, user]);
 
-  const handleExportAkegf = useCallback(scopeOrOptions => exportByFormat(scopeOrOptions, AKEGF_FORMAT), [exportByFormat]);
+  const handleExportAkegf = useCallback(async (scopeOrOptions, { signed = false } = {}) => {
+    if (!signed) return exportByFormat(scopeOrOptions, AKEGF_FORMAT);
+    if (!ownerId) return false;
+    try {
+      const { buildDateBoundary, normalizeExportOptions } = await import('../../utils/dataExport.js');
+      const options = normalizeExportOptions(scopeOrOptions, { currentGameUid });
+      const start = buildDateBoundary(options.dateFrom, false);
+      const end = buildDateBoundary(options.dateTo, true);
+      if ((options.dateFrom && start === null) || (options.dateTo && end === null) || (start !== null && end !== null && start > end)) {
+        throw new RangeError(locale === 'en-US' ? 'Invalid export date range.' : '导出日期范围无效。');
+      }
+      if (useAuthStore.getState().user?.id !== ownerId) return false;
+      const { archiveText, skippedCount } = await exportSignedAkegfHistory({
+        expectedOwnerId: ownerId,
+        accountKey: options.accountFilter === 'all' ? '' : options.gameUid || '',
+        poolId: (options.poolFilter === 'current' ? currentPoolId : options.poolFilter === 'specific' ? options.poolId : '') || '',
+        start: start === null ? '' : new Date(start).toISOString(),
+        end: end === null ? '' : new Date(end + 1).toISOString(),
+        locale,
+      });
+      if (useAuthStore.getState().user?.id !== ownerId) return false;
+      triggerFileDownload(archiveText, 'application/json;charset=utf-8', 'json', `endfield-akegf-v1.2-${new Date().toISOString().slice(0, 10)}.json`);
+      if (skippedCount > 0) {
+        showToast(locale === 'en-US'
+          ? `${skippedCount} records without matching official import evidence were skipped. Use v1.1 to export the full selection.`
+          : `已跳过 ${skippedCount} 条无法核对官方来源的流水。可用 v1.1 导出完整范围。`, 'warning');
+      }
+      return true;
+    } catch (error) {
+      if (useAuthStore.getState().user?.id === ownerId) {
+        showToast(`${locale === 'en-US' ? 'Export failed' : '导出失败'} · ${error.message}`, 'error');
+      }
+      return false;
+    }
+  }, [currentGameUid, currentPoolId, exportByFormat, locale, ownerId, showToast, triggerFileDownload]);
 
   const exportAkegfPreview = useCallback(async () => {
     if (!akegfPreview) return;
