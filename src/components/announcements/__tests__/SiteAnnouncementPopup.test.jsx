@@ -7,7 +7,7 @@ import SiteAnnouncementPopup from '../SiteAnnouncementPopup.jsx';
 const mocks = vi.hoisted(() => ({
   fetch: vi.fn(), setAnnouncements: vi.fn(), auth: { showAuthModal: false }, ui: { modalState: { type: null } },
 }));
-vi.mock('../../../services/supabaseRequest.js', () => ({ fetchWithTimeout: mocks.fetch }));
+vi.mock('../../../services/publicResourceClient.js', () => ({ fetchPublicApiJson: mocks.fetch }));
 vi.mock('../../../stores', () => ({
   useAppStore: { getState: () => ({ setAnnouncements: mocks.setAnnouncements }) },
   useAuthStore: selector => selector(mocks.auth),
@@ -19,7 +19,7 @@ vi.mock('../../SimpleMarkdown.jsx', () => ({ default: ({ content }) => <p>{conte
 
 const notice = { id: 'restore', title: '服务已恢复', content: '当前可能稍慢。', is_active: true,
   announcement_type: 'temporary', updated_at: '2026-11-02T14:00:00Z', priority: 10 };
-const response = records => ({ ok: true, json: async () => ({ success: true, data: { siteAnnouncements: records } }) });
+const response = records => ({ success: true, data: { siteAnnouncements: records } });
 const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
 
 describe('网站公告自动弹窗', () => {
@@ -50,7 +50,7 @@ describe('网站公告自动弹窗', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
     expect(screen.getByRole('dialog')).toBeTruthy();
     expect(screen.getByText('新进展')).toBeTruthy();
-    expect(mocks.fetch.mock.calls.every(([url]) => url === '/api/announcements?scope=site')).toBe(true);
+    expect(mocks.fetch.mock.calls.every(([url, options]) => url === '/api/announcements' && options.params.limit === '10')).toBe(true);
   });
 
   it('忽略游戏公告、停用公告，并让新低优先级网站公告越过旧置顶公告', async () => {

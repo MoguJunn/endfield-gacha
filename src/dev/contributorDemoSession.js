@@ -17,11 +17,6 @@ import {
   getContributorDemoSandboxSnapshot,
   initializeContributorDemoSandbox,
 } from './contributorDemoSandboxStore.js';
-import {
-  CONTRIBUTOR_DEMO_ACCOUNT_KEY,
-  getContributorDemoRuntimeAnalysis,
-  invalidateContributorDemoRuntimeData,
-} from './contributorDemoRuntimeData.js';
 import { characterCache } from '../utils/characterUtils.js';
 import { logoutSiteSession } from '../services/siteSessionService.js';
 import { getGlobalQueue } from '../utils/requestQueue.js';
@@ -48,7 +43,8 @@ export async function activateContributorDemoSession({ reapply = false } = {}) {
     return null;
   }
 
-  await initializeContributorDemoSandbox();
+  const [{ CONTRIBUTOR_DEMO_ACCOUNT_KEY, getContributorDemoRuntimeAnalysis, invalidateContributorDemoRuntimeData }] =
+    await Promise.all([import('./contributorDemoRuntimeData.js'), initializeContributorDemoSandbox()]);
   if (reapply && (
     !isContributorDemoSessionActive()
     || !isContributorDemoUser(useAuthStore.getState().user)

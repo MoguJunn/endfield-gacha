@@ -7,17 +7,11 @@ import { STORAGE_KEYS, hasNewContent, getStorageItem } from '../../utils';
 import { findGameAnnouncementCalendarImage } from '../../utils/gameAnnouncementCalendar.js';
 import { appendVersionBriefingRecords, isOfficialVersionBriefing } from '../../utils/versionBriefing.js';
 import { isContributorDemoModeEnabled } from '../../dev/contributorDemoMode.js';
+import { getRecentGameAnnouncementCutoffIso, isLegacyPlaceholderAnnouncement, loadPublicAnnouncements, normalizeSiteAnnouncementRecords,
+  sameSiteAnnouncementRevisions } from '../../services/publicAnnouncementsService.js';
 
-const GAME_ANNOUNCEMENT_VISIBLE_DAYS = 7;
 const GAME_ANNOUNCEMENT_HISTORY_FALLBACK_LIMIT = 5;
 const GAME_ANNOUNCEMENT_SOURCE_GROUPS = Object.freeze(['game', 'official']);
-const LEGACY_PLACEHOLDER_ANNOUNCEMENT_IDS = new Set(['1']);
-const LEGACY_PLACEHOLDER_ANNOUNCEMENT_TITLES = new Set(['欢迎使用抽卡分析器']);
-const ANNOUNCEMENT_QUERY_BUCKET_MS = 60 * 60 * 1000;
-
-function getRecentGameAnnouncementCutoffIso(now = Date.now()) {
-  return new Date(now - GAME_ANNOUNCEMENT_VISIBLE_DAYS * 24 * 60 * 60 * 1000).toISOString();
-}
 
 function isGameAnnouncement(record) {
   return record?.is_active !== false && !!record?.source_id;
@@ -68,29 +62,6 @@ function isRecentGameAnnouncement(record, cutoffIso = getRecentGameAnnouncementC
   const timestamp = new Date(record?.published_at || record?.updated_at || record?.created_at || 0).getTime();
   const cutoff = new Date(cutoffIso).getTime();
   return Number.isFinite(timestamp) && timestamp >= cutoff;
-}
-
-function sortByPriority(records) {
-  return records.slice().sort((a, b) => {
-    const pd = (Number(b?.priority) || 0) - (Number(a?.priority) || 0);
-    if (pd !== 0) return pd;
-    return new Date(b?.updated_at || b?.created_at || 0) - new Date(a?.updated_at || a?.created_at || 0);
-  });
-}
-
-function isLegacyPlaceholderAnnouncement(record = {}) {
-  const id = String(record?.id ?? '').trim();
-  const title = String(record?.title ?? '').trim();
-  return LEGACY_PLACEHOLDER_ANNOUNCEMENT_IDS.has(id)
-    && LEGACY_PLACEHOLDER_ANNOUNCEMENT_TITLES.has(title);
-}
-
-function normalizeSiteAnnouncementRecords(records = []) {
-  return sortByPriority(
-    (Array.isArray(records) ? records : [])
-      .filter(record => record?.is_active !== false)
-      .filter(record => !isLegacyPlaceholderAnnouncement(record))
-  );
 }
 
 function sortGameAnnouncements(records) {
@@ -184,19 +155,7 @@ async function loadAnnouncementsFromApi({
   cutoffIso = getRecentGameAnnouncementCutoffIso(),
   limit = GAME_ANNOUNCEMENT_HISTORY_FALLBACK_LIMIT,
 } = {}) {
-  const response = await fetchPublicApiJson('/api/announcements', {
-    params: {
-      // Share an hourly URL; the display still uses the exact seven-day cutoff.
-      cutoffIso: new Date(Math.floor(Date.parse(cutoffIso) / ANNOUNCEMENT_QUERY_BUCKET_MS) * ANNOUNCEMENT_QUERY_BUCKET_MS).toISOString(),
-      limit: String(limit * GAME_ANNOUNCEMENT_SOURCE_GROUPS.length),
-    },
-    label: 'load announcements api',
-    timeoutMs: 15000,
-    retries: 0,
-    usePublicApiInDev: true,
-  });
-
-  return response?.data || null;
+  return loadPublicAnnouncements(cutoffIso, limit * GAME_ANNOUNCEMENT_SOURCE_GROUPS.length);
 }
 
 async function loadOfficialAnnouncementsFeed({
@@ -278,7 +237,7 @@ export function useNotificationBadges() {
       if (cancelled) return;
 
       const sortedSiteRecords = normalizeSiteAnnouncementRecords(siteRecords);
-      setAnnouncements(sortedSiteRecords);
+      if (!sameSiteAnnouncementRevisions(useAppStore.getState().announcements, sortedSiteRecords)) setAnnouncements(sortedSiteRecords);
 
       if (sortedSiteRecords.length > 0 && sortedSiteRecords[0]?.updated_at) {
         setHasNewAnnouncement(hasNewContent(STORAGE_KEYS.ANNOUNCEMENT_LAST_VIEWED, sortedSiteRecords[0].updated_at));

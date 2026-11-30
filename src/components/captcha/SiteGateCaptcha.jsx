@@ -4,8 +4,9 @@ import { useI18n } from '../../i18n/index.js';
 import { ensureAuthCaptchaProviderScriptLoaded, getAuthCaptchaClientConfig } from '../../services/authCaptchaClient.js';
 import { createAuthPowChallenge } from '../../services/powChallengeService.js';
 import { shouldPreferPowCaptcha } from '../../utils/powChallengeCore.js';
-import OracleCaptchaHub from './OracleCaptchaHub.jsx';
 import TerminalPowCaptcha from './TerminalPowCaptcha.jsx';
+
+const OracleCaptchaHub = React.lazy(() => import('./OracleCaptchaHub.jsx'));
 
 function TurnstileGate({ onVerified, onFallbackPow }) {
   const { isEnglish } = useI18n();
@@ -181,7 +182,11 @@ export default function SiteGateCaptcha({ onVerified, isMobile = false }) {
   }, []);
 
   if (showLegacy) {
-    return <OracleCaptchaHub isMobile={isMobile} onVerified={onVerified} />;
+    return (
+      <React.Suspense fallback={<p role="status">{tt('正在加载验证方式…', 'Loading verification…')}</p>}>
+        <OracleCaptchaHub isMobile={isMobile} onVerified={onVerified} />
+      </React.Suspense>
+    );
   }
 
   return (

@@ -6,7 +6,8 @@ import { useI18n } from '../../i18n/index.js';
 import { getStorageItem, setStorageItem } from '../../utils/storageUtils.js';
 import { getLocalizedAnnouncementContent, getLocalizedAnnouncementTitle } from '../../utils/announcementLocale.js';
 import { getAnnouncementSeverityMeta, getAnnouncementTypeLabel } from '../../utils/announcementMeta.js';
-import { fetchWithTimeout } from '../../services/supabaseRequest.js';
+import { getRecentGameAnnouncementCutoffIso, loadPublicAnnouncements, normalizeSiteAnnouncementRecords,
+  sameSiteAnnouncementRevisions } from '../../services/publicAnnouncementsService.js';
 import { isContributorDemoModeEnabled } from '../../dev/contributorDemoMode.js';
 
 const SimpleMarkdown = lazy(() => import('../SimpleMarkdown.jsx'));
@@ -96,21 +97,18 @@ export default function SiteAnnouncementPopup() {
     let cancelled = false;
     let inFlight = false;
     let checkedAt = -Infinity;
-    const controller = new AbortController();
     const refresh = async () => {
       if (document.visibilityState === 'hidden' || inFlight || Date.now() - checkedAt < 15000) return;
       inFlight = true;
       checkedAt = Date.now();
       try {
-        const response = await fetchWithTimeout('/api/announcements?scope=site', {
-          signal: controller.signal,
-          cache: 'default',
-        }, { timeoutMs: 10000, retries: 0, label: 'site announcements' });
-        if (!response.ok) return;
-        const payload = await response.json();
-        if (cancelled || payload.success !== true || !Array.isArray(payload.data?.siteAnnouncements)) return;
-        useAppStore.getState().setAnnouncements(payload.data.siteAnnouncements);
-        setAnnouncement(latestNotice(payload.data.siteAnnouncements));
+        const payload = await loadPublicAnnouncements(getRecentGameAnnouncementCutoffIso());
+        if (cancelled || !Array.isArray(payload?.siteAnnouncements)) return;
+        const records = normalizeSiteAnnouncementRecords(payload.siteAnnouncements);
+        const state = useAppStore.getState();
+        if (!sameSiteAnnouncementRevisions(state.announcements, records)) state.setAnnouncements(records);
+        const latest = latestNotice(records);
+        setAnnouncement(previous => previous && latest && revisionOf(previous) === revisionOf(latest) ? previous : latest);
       } catch { /* Keep the current notice and try at the next scheduled check. */ }
       finally { inFlight = false; }
     };
@@ -123,7 +121,6 @@ export default function SiteAnnouncementPopup() {
     window.addEventListener('storage', onStorage);
     return () => {
       cancelled = true;
-      controller.abort();
       window.clearInterval(timer);
       window.removeEventListener('focus', refresh);
       window.removeEventListener('online', refresh);
