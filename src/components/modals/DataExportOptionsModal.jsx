@@ -4,6 +4,7 @@ import { AlertTriangle, CalendarRange, CheckCircle, Database, Download, External
 import { useI18n } from '../../i18n/index.js';
 import useModalDialog from '../../hooks/useModalDialog.js';
 import { localizePoolName } from '../../utils/gameDataI18n.js';
+import { AKEGF_HOME } from '../../utils/akegfFormat.js';
 import {
   getGameAccountSelectionValue,
   isGameAccountSelectionMatch,
@@ -99,7 +100,8 @@ export default function DataExportOptionsModal({
   onExportEndfieldGachaHelperCSV,
   onExportEndfieldGachaHelperUserDataZip,
   onExportEndgachaKwerTopPlainJSON,
-  onExportEndgachaKwerTopPlainTXT
+  onExportEndgachaKwerTopPlainTXT,
+  onExportAkegf,
 }) {
   const { t, isEnglish } = useI18n();
   const [completedActionId, setCompletedActionId] = useState(null);
@@ -424,6 +426,15 @@ export default function DataExportOptionsModal({
               accent="cyan"
               {...commonCompletedProps('endgacha_txt', endgachaLinks)}
             />
+            {onExportAkegf && <ExportActionCard
+              icon={FileJson}
+              title={t('akegf.download')}
+              badge="AKEGF v1.1"
+              onClick={() => runExportAction('akegf', onExportAkegf)}
+              disabled={!canExport}
+              accent="green"
+              {...commonCompletedProps('akegf', [{ label: t('akegf.standard'), href: AKEGF_HOME }])}
+            />}
           </div>
         </div>
       </div>

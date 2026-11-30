@@ -16,6 +16,7 @@ import {
   normalizeEntityNameForMatch
 } from './canonicalEntityUtils.js';
 import { getDataFormatById } from './dataFormatRegistry.js';
+import { AKEGF_FORMAT } from './akegfFormat.js';
 import { getCanonicalExtraPoolSubtype } from '../../shared/extraPoolSubtype.js';
 import { getRecordPoolVersion } from '../../shared/poolVersion.js';
 import { serializeWorkbenchEntry, WORKBENCH_TRANSFER_VERSION } from './workbenchTransfer.js';
@@ -1655,10 +1656,15 @@ async function buildEndfieldGachaHelperUserDataZipContent(payload) {
   }, { level: 6 });
 }
 
-export async function buildExportContent(formatId, payload) {
+export async function buildExportContent(formatId, payload, options) {
   const format = getDataFormatById(formatId);
   if (!format) {
     throw new Error(`不支持的导出格式: ${formatId}`);
+  }
+
+  if (formatId === AKEGF_FORMAT) {
+    const { buildAkegfExportFromHistory } = await import('./akegf.js');
+    return { ...buildAkegfExportFromHistory(payload.history, payload.pools, options), format };
   }
 
   if (formatId === EXPORT_FORMAT_ID) {

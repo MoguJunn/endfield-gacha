@@ -1,4 +1,5 @@
 import { isReservedPoolTypeId } from '../../shared/poolIdValidation.js';
+import { AKEGF_FORMAT, isAkegfArchive } from './akegfFormat.js';
 import { HELPER_RESCUE_FORMAT, LCX_RESCUE_FORMAT, looksLikeLcxWikiExport, normalizeLcxWikiExport } from './rescueImport.js';
 
 function normalizeText(value) {
@@ -782,6 +783,15 @@ function looksLikeBhaooEndfieldGachaXlsxPayload(data) {
 }
 
 export const DATA_FORMAT_REGISTRY = Object.freeze([
+  {
+    id: AKEGF_FORMAT,
+    label: 'AKEGF v1.1',
+    direction: ['import', 'export'],
+    importMode: 'preview',
+    kind: 'json',
+    fileExtensions: ['json'],
+    detect: isAkegfArchive,
+  },
   {
     id: HELPER_RESCUE_FORMAT,
     label: '终末地小助手高星摘要 Excel',

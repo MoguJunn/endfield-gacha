@@ -127,6 +127,24 @@ describe('useDataExportImport export', () => {
     expect(cloudSync.saveHistoryToCloud).not.toHaveBeenCalled();
   });
 
+  it('keeps AKEGF in the current account session without creating an import draft', async () => {
+    act(() => useAuthStore.getState().login({ id: 'owner-a' }, 'user'));
+    const cloudSync = createCloudSync();
+    const showToast = vi.fn();
+    const { result } = renderHook(() => useDataExportImport({ showToast, cloudSync }));
+    const archive = { info: { version: 'v1.1' }, endfield: [{ uid: '000123', list: [{ kind: 'gift_weapon' }] }] };
+    const file = new File([JSON.stringify(archive)], 'akegf.json');
+    act(() => result.current.handleImportFile({ target: { files: [file], value: file.name } }));
+    await waitFor(() => expect(result.current.akegfPreview).toEqual(archive));
+    expect(result.current.pendingImport).toBeNull();
+    expect(cloudSync.savePoolToCloud).not.toHaveBeenCalled();
+    expect(cloudSync.saveHistoryToCloud).not.toHaveBeenCalled();
+    act(() => useAuthStore.getState().login({ id: 'owner-b' }, 'user'));
+    expect(result.current.akegfPreview).toBeNull();
+    act(() => useAuthStore.getState().login({ id: 'owner-a' }, 'user'));
+    expect(result.current.akegfPreview).toBeNull();
+  });
+
   it.each([{ personalPools: [] }, { personalPools: [{ id: 'special_existing', name: '已有卡池', type: 'limited' }] }])(
     'uses the full catalog for LCX file validation when personal pools are $personalPools', async ({ personalPools }) => {
       const beginner = { id: 'beginner', name: '启程寻访', type: 'standard' };

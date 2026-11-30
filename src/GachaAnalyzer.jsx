@@ -331,6 +331,12 @@ export default function GachaAnalyzer() {
     importWizardOpen,
     openImportWizard,
     closeImportWizard,
+    akegfPreview,
+    akegfVerification,
+    downloadSignedAkegf,
+    saveSignedAkegf,
+    exportAkegfPreview,
+    handleExportAkegf,
     handleExportJSON,
     handleExportCSV,
     handleExportEndfieldGachaUserDataZip,
@@ -486,6 +492,7 @@ export default function GachaAnalyzer() {
           handleDeleteItem={handleDeleteItem}
           handleDeleteGroup={handleDeleteGroup}
           openImportWizard={openImportWizard}
+          handleExportAkegf={handleExportAkegf}
           handleExportJSON={handleExportJSON}
           handleExportCSV={handleExportCSV}
           handleExportEndfieldGachaUserDataZip={handleExportEndfieldGachaUserDataZip}
@@ -508,6 +515,11 @@ export default function GachaAnalyzer() {
             isOpen={importWizardOpen}
             onClose={closeImportWizard}
             onImportFile={handleImportFile}
+            akegfPreview={akegfPreview}
+            akegfVerification={akegfVerification}
+            onExportAkegfPreview={exportAkegfPreview}
+            onDownloadSignedAkegf={downloadSignedAkegf}
+            onSaveSignedAkegf={saveSignedAkegf}
           />
         </React.Suspense>
       )}

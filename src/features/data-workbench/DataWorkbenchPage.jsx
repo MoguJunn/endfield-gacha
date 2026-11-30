@@ -17,6 +17,7 @@ import './workbench.css';
 
 const ImportManager = lazy(() => import('../import/ImportManager.jsx'));
 const WorkbenchFileImport = lazy(() => import('./WorkbenchFileImport.jsx'));
+const WorkbenchAkegfArchives = lazy(() => import('./WorkbenchAkegfArchives.jsx'));
 const ImportMethodDialog = lazy(() => import('../import/ImportMethodDialog.jsx'));
 const button = 'wb-button';
 
@@ -46,6 +47,7 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
   const [rosterResult, setRosterResult] = useState(null);
   const [rosterRetry, setRosterRetry] = useState(0);
   const [source, setSource] = useState(() => new URLSearchParams(location.search).get('import') === 'choose' ? 'choose' : '');
+  const [archiveFile, setArchiveFile] = useState(null);
   const changeSource = (next) => {
     setSource(next);
     const params = new URLSearchParams(location.search);
@@ -181,6 +183,7 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
         <div className="wb-page-title"><h1>{tt('手动导入／修改', 'Import and correct records')}</h1><WorkbenchBetaBadge /></div>
         <nav className="wb-page-actions" aria-label={tt('导入方式', 'Import method')}>
           <button className="wb-button" disabled={!user} onClick={() => setSource('choose')}><ArrowDownToLine size={15} /> {tt('选择导入方式', 'Choose import method')}</button>
+          {user && <button type="button" className="wb-button" onClick={() => setSource('akegf')}>{tt('AKEGF 私人档案', 'Private AKEGF archives')}</button>}
         </nav>
       </header>
       <section className="wb-beta-notice" aria-label={tt('测试版说明与反馈', 'Beta information and feedback')}>
@@ -301,7 +304,9 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
             onOpenFileImport={fileImport}
           />
         )}
-        {source === 'file' && <WorkbenchFileImport onClose={() => setSource('')} />}
+        {source === 'akegf' && user && <WorkbenchAkegfArchives ownerId={user.id} onClose={() => setSource('')}
+          onOpenArchive={file => { setArchiveFile(file); setSource('file'); }} />}
+        {source === 'file' && <WorkbenchFileImport initialFile={archiveFile} onClose={() => { setSource(''); setArchiveFile(null); }} />}
       </Suspense>
     </div>
   );

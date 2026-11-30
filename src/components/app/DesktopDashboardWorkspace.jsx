@@ -86,6 +86,7 @@ export default function DesktopDashboardWorkspace({
   handleExportEndfieldGachaHelperUserDataZip,
   handleExportEndgachaKwerTopPlainJSON,
   handleExportEndgachaKwerTopPlainTXT,
+  handleExportAkegf,
 }) {
   const { isEnglish, locale, t } = useI18n();
   const location = useLocation();
@@ -283,6 +284,7 @@ export default function DesktopDashboardWorkspace({
               onExportEndfieldGachaHelperUserDataZip={() => runQuickExport(handleExportEndfieldGachaHelperUserDataZip)}
               onExportEndgachaKwerTopPlainJSON={() => runQuickExport(handleExportEndgachaKwerTopPlainJSON)}
               onExportEndgachaKwerTopPlainTXT={() => runQuickExport(handleExportEndgachaKwerTopPlainTXT)}
+              onExportAkegf={() => runQuickExport(handleExportAkegf)}
             />
           </PersonalDataBoundary>
         </div>

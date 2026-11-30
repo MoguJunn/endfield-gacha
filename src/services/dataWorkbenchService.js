@@ -94,6 +94,30 @@ export async function listAccountDataRevisions() {
   return request('GET', null, '?mode=revisions');
 }
 
+export async function listAkegfArchives(options) {
+  const data = await request('GET', null, 'mode=akegf-archives', options);
+  return { archives: data.archives || [], signingConfigured: data.signingConfigured === true };
+}
+
+export async function saveAkegfArchive(archiveText, options) {
+  const data = await request('POST', { archiveText }, 'mode=akegf-archives', options);
+  return data.archive;
+}
+
+export async function readAkegfArchive(digest, options) {
+  const data = await request('GET', null, new URLSearchParams({ mode: 'akegf-archives', digest }), options);
+  return data.archiveText;
+}
+
+export async function deleteAkegfArchive(digest, options) {
+  return request('DELETE', null, new URLSearchParams({ mode: 'akegf-archives', digest }), options);
+}
+
+export async function signSavedAkegfArchive(digest, options) {
+  const data = await request('POST', {}, new URLSearchParams({ mode: 'akegf-archives', digest }), options);
+  return data.archiveText;
+}
+
 export async function previewAccountDataRevert(targetId) {
   const data = await request('POST', { mode: 'revisions', action: 'preview-revert', targetId });
   return data.preview;

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useEffectEvent, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useCloudSync, useDataExportImport, useToast } from '../../hooks';
 import DataImportWizardModal from '../../components/modals/DataImportWizardModal.jsx';
@@ -9,25 +9,29 @@ import { Toast } from '../../components/ui';
 export default function WorkbenchFileImport({ initialFile = null, onClose }) {
   const { toasts, showToast, removeToast } = useToast();
   const cloudSync = useCloudSync({ showToast });
-  const { pendingImport, setPendingImport, handleImportFile, confirmImport } = useDataExportImport({
+  const { pendingImport, setPendingImport, handleImportFile, confirmImport, akegfPreview, akegfVerification, exportAkegfPreview, downloadSignedAkegf, saveSignedAkegf } = useDataExportImport({
     showToast,
     cloudSync,
   });
-  const openedFile = useRef(null);
+  const openInitialFile = useEffectEvent(file => handleImportFile({ target: { files: [file], value: '' } }));
   const hadPreview = useRef(false);
   useEffect(() => {
-    if (!initialFile || openedFile.current === initialFile) return;
-    openedFile.current = initialFile;
-    handleImportFile({ target: { files: [initialFile], value: '' } });
-  }, [handleImportFile, initialFile]);
+    if (!initialFile) return undefined;
+    let active = true;
+    // Let StrictMode finish replaying the mount before starting a cancellable import.
+    queueMicrotask(() => { if (active) openInitialFile(initialFile); });
+    return () => { active = false; };
+  }, [initialFile]);
   useEffect(() => {
     if (pendingImport) hadPreview.current = true;
     else if (hadPreview.current) onClose();
   }, [onClose, pendingImport]);
   return (
     <>
-      <DataImportWizardModal isOpen={!pendingImport} onClose={onClose} onImportFile={handleImportFile} />
-      {pendingImport && createPortal(
+      <DataImportWizardModal isOpen={Boolean(akegfPreview) || !pendingImport} onClose={onClose} onImportFile={handleImportFile}
+        akegfPreview={akegfPreview} akegfVerification={akegfVerification} onExportAkegfPreview={exportAkegfPreview}
+        onDownloadSignedAkegf={downloadSignedAkegf} onSaveSignedAkegf={saveSignedAkegf} />
+      {pendingImport && !akegfPreview && createPortal(
         <GachaModals
           pendingImport={pendingImport}
           setPendingImport={setPendingImport}

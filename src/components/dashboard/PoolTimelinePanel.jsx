@@ -430,6 +430,8 @@ export function TimelineStageCard({
   barUnit,
   barWidthPercent,
   showWeaponBatch = true,
+  showPullBar = true,
+  role,
   children,
 }) {
   const { locale } = useI18n();
@@ -453,6 +455,7 @@ export function TimelineStageCard({
   return (
     <div
       id={getTimelineStageElementId(sectionId, entry.id)}
+      role={role}
       className={`relative flex group ${dense ? 'gap-3' : 'gap-3 sm:gap-5'}`}
     >
       <div
@@ -482,8 +485,8 @@ export function TimelineStageCard({
           </span>
         </div>
 
-        <div className={`flex items-center pr-1.5 ${dense ? 'gap-2' : 'gap-2 sm:gap-3'}`}>
-          <div
+        {(showPullBar || stamp) && <div className={`flex items-center pr-1.5 ${dense ? 'gap-2' : 'gap-2 sm:gap-3'}`}>
+          {showPullBar && <div
             className={`relative flex-1 overflow-hidden ${mobile ? 'rounded-2xl bg-zinc-100/90 dark:bg-zinc-950/75' : 'border border-zinc-200 bg-zinc-100 shadow-sm dark:border-zinc-700/50 dark:bg-zinc-800/50'} ${dense ? 'h-7 max-w-full' : compact ? 'h-6 sm:h-7 max-w-[70%] sm:max-w-[60%]' : 'h-8 sm:h-10 max-w-[90%] sm:max-w-[85%]'}`}
           >
             <div
@@ -509,7 +512,7 @@ export function TimelineStageCard({
                 {barUnit ?? t('dashboard.unit.pull')}
               </span>
             </div>
-          </div>
+          </div>}
 
           {stamp && (
             <div
@@ -519,7 +522,7 @@ export function TimelineStageCard({
               {stamp.label}
             </div>
           )}
-        </div>
+        </div>}
 
         {entry.unknownInheritedPity && <p className="mt-1.5 text-xs text-amber-700 dark:text-amber-300">
           {english ? `This banner has ${entry.localPulls} stored pulls in this segment; the inherited interval cannot be verified.`
@@ -648,9 +651,9 @@ export function TimelineSectionCard({
               >
                 {section.title}
               </h3>
-              <span className={`inline-flex border font-bold uppercase ${chipClass} ${tone.chip}`}>
+              {section.type && <span className={`inline-flex border font-bold uppercase ${chipClass} ${tone.chip}`}>
                 {getSectionTypeLabel(section.type, t)}
-              </span>
+              </span>}
               {section.featured && (
                 <span
                   className={`inline-flex max-w-full break-words border font-bold uppercase ${chipClass} ${tone.chip}`}
@@ -678,7 +681,7 @@ export function TimelineSectionCard({
             </div>}
           </div>
 
-          <div className={dense ? 'grid grid-cols-4 gap-2' : 'grid grid-cols-2 gap-3 md:grid-cols-4'}>
+          {metrics?.length !== 0 && <div className={dense ? 'grid grid-cols-4 gap-2' : 'grid grid-cols-2 gap-3 md:grid-cols-4'}>
             {metrics ? metrics.map((metric) => <MetricItem key={metric.label} {...metric} mobile={mobile} dense={dense} />) : <>
             <MetricItem
               label={t('dashboard.timeline.metric.total')}
@@ -708,7 +711,7 @@ export function TimelineSectionCard({
               dense={dense}
             />
             </>}
-          </div>
+          </div>}
         </div>
       </div>
 

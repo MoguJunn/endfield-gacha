@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import { AlertTriangle, Database, ExternalLink, FileJson, Globe2, Table2, Upload, X } from 'lucide-react';
 import { useI18n } from '../../i18n/index.js';
 import useModalDialog from '../../hooks/useModalDialog.js';
+import { AKEGF_HOME } from '../../utils/akegfFormat.js';
+import AkegfArchivePreview from './AkegfArchivePreview.jsx';
 
 function ImportSourceCard({
   icon,
@@ -91,10 +93,16 @@ function ImportSourceCard({
 export default function DataImportWizardModal({
   isOpen,
   onClose,
-  onImportFile
+  onImportFile,
+  akegfPreview,
+  akegfVerification,
+  onExportAkegfPreview,
+  onDownloadSignedAkegf,
+  onSaveSignedAkegf,
 }) {
   const { t } = useI18n();
   const dialogRef = useModalDialog(isOpen);
+  const title = akegfPreview ? t('akegf.previewTitle') : t('import.fileWizard.title');
 
   if (!isOpen) {
     return null;
@@ -103,7 +111,7 @@ export default function DataImportWizardModal({
   const modal = (
     <dialog ref={dialogRef}
       className="app-modal-backdrop fixed inset-0 m-0 h-full max-h-none w-full max-w-none bg-slate-950/70 backdrop-blur-md [&:not([open])]:hidden"
-      aria-label={t('import.fileWizard.title')}
+      aria-label={title}
       onClick={event => { if (event.target === event.currentTarget) onClose(); }}
       onCancel={event => { event.preventDefault(); onClose(); }}>
       <div
@@ -113,8 +121,10 @@ export default function DataImportWizardModal({
         <div className="absolute left-0 top-0 h-1 w-full bg-yellow-500" />
         <div className="app-modal-header flex items-center justify-between gap-3 border-b border-zinc-200 bg-slate-50 p-3 dark:border-zinc-800 dark:bg-zinc-950 sm:px-6 sm:py-4">
           <div className="min-w-0">
-            <h2 className="text-lg font-black text-slate-900 dark:text-zinc-50 sm:text-xl">{t('import.fileWizard.title')}</h2>
-            <p className="app-modal-header-description mt-1 text-xs text-slate-500 dark:text-zinc-400">{t('import.fileWizard.subtitle')}</p>
+            <h2 className="text-lg font-black text-slate-900 dark:text-zinc-50 sm:text-xl">{title}</h2>
+            <p className="app-modal-header-description mt-1 text-xs text-slate-500 dark:text-zinc-400">
+              {akegfPreview ? <a href={AKEGF_HOME} target="_blank" rel="noreferrer" className="underline">AKEGF {akegfPreview.info.version}</a> : t('import.fileWizard.subtitle')}
+            </p>
           </div>
           <button
             type="button"
@@ -126,6 +136,8 @@ export default function DataImportWizardModal({
           </button>
         </div>
 
+        {akegfPreview ? <AkegfArchivePreview archive={akegfPreview} verification={akegfVerification}
+          onExport={onExportAkegfPreview} onDownloadSigned={onDownloadSignedAkegf} onSave={onSaveSignedAkegf} /> : <>
         <div className="grid gap-3 p-4 sm:gap-4 sm:p-6 md:grid-cols-2 xl:grid-cols-3">
           <ImportSourceCard
             icon={Database}
@@ -191,6 +203,17 @@ export default function DataImportWizardModal({
             accent="cyan"
           />
           <ImportSourceCard
+            icon={FileJson}
+            title="AKEGF"
+            badge="JSON"
+            description={t('akegf.importDescription')}
+            links={[{ label: t('akegf.standard'), href: AKEGF_HOME }]}
+            accept=".json"
+            onImportFile={onImportFile}
+            actionLabel={t('import.fileWizard.chooseFile')}
+            accent="emerald"
+          />
+          <ImportSourceCard
             icon={Globe2}
             title={t('import.fileWizard.lcx.title')}
             badge="JSON / TXT"
@@ -206,6 +229,7 @@ export default function DataImportWizardModal({
         <div className="border-t border-zinc-200 px-4 py-4 text-[11px] leading-5 text-slate-500 dark:border-zinc-800 dark:text-zinc-500 sm:px-6">
           {t('import.fileWizard.footer')}
         </div>
+        </>}
       </div>
     </dialog>
   );

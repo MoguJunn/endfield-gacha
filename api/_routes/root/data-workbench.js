@@ -217,6 +217,10 @@ export default async function dataWorkbenchHandler(req, res) {
     if (expectedOwnerId !== null && expectedOwnerId !== auth.user.id) {
       throw new WorkbenchError('workbench_owner_changed', '登录账号已变化，请重新打开导入预览。', 409);
     }
+    if (url.searchParams.get('mode') === 'akegf-archives') {
+      const { handleAkegfArchiveRequest } = await import('../../_lib/akegfArchives.js');
+      return await handleAkegfArchiveRequest(db, auth.user.id, req, url, res);
+    }
     if (req.method === 'GET') return await handleGet(db, auth.user.id, url, res);
     const body = parseWorkbenchBody(req);
     if (req.method === 'POST') return await handlePost(db, auth.user.id, url, body, res);

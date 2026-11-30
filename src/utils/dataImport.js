@@ -362,6 +362,10 @@ export function validateAndNormalizeImportData(data, options = {}) {
     };
   }
 
+  if (detectedFormat.importMode === 'preview') {
+    return { valid: false, errors: ['AKEGF 档案仅供当前会话预览，请使用文件导入中的 AKEGF 入口。'] };
+  }
+
   try {
     sourceData = prepareImportPayload(data, detectedFormat, options);
   } catch (error) {

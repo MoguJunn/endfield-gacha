@@ -71,6 +71,7 @@ export default function DesktopAppRoutes({
   handleExportEndfieldGachaHelperUserDataZip,
   handleExportEndgachaKwerTopPlainJSON,
   handleExportEndgachaKwerTopPlainTXT,
+  handleExportAkegf,
   addDurableNotification
 }) {
   const { isEnglish } = useI18n();
@@ -128,6 +129,7 @@ export default function DesktopAppRoutes({
               handleExportEndfieldGachaHelperUserDataZip={handleExportEndfieldGachaHelperUserDataZip}
               handleExportEndgachaKwerTopPlainJSON={handleExportEndgachaKwerTopPlainJSON}
               handleExportEndgachaKwerTopPlainTXT={handleExportEndgachaKwerTopPlainTXT}
+              handleExportAkegf={handleExportAkegf}
             />
             </PersonalWorkspace>
           </RouteContent>

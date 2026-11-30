@@ -24,6 +24,7 @@ import { characterCache } from '../../utils/characterUtils.js';
 import { useI18n } from '../../i18n/index.js';
 import { validateWorkbenchPoolOperations } from '../../../shared/workbenchPoolAvailability.js';
 import { ACCOUNT_SERVER_LABEL_OPTIONS } from '../../utils/accountServerLabelCorrection.js';
+import { AKEGF_ARCHIVE_STORAGE_LIMIT, AKEGF_FORMAT, isAkegfArchive } from '../../utils/akegfFormat.js';
 
 function parseXlsxOffThread(content, options, signal) {
   signal.throwIfAborted();
@@ -119,6 +120,9 @@ export function useDataExportImport({
   const [draft, setPendingImportState] = useState(null);
   const pendingImport = draft?.ownerId === ownerId ? draft : null;
   const [importWizardOpen, setImportWizardOpen] = useState(false);
+  const [akegfPreview, setAkegfPreview] = useState(null);
+  const [akegfVerification, setAkegfVerification] = useState(null);
+  const signedSource = useRef(null);
   const importInFlight = useRef(null);
   const fileRequest = useRef(null);
   const fileAwaitingSession = useRef(null);
@@ -133,6 +137,9 @@ export function useDataExportImport({
     };
     const unsubscribe = useAuthStore.subscribe((state, previous) => {
       if ((state.user?.id || null) === (previous.user?.id || null)) return;
+      setAkegfPreview(null);
+      setAkegfVerification(null);
+      signedSource.current = null;
       if (previous.authResolved || previous.user) fileAwaitingSession.current = null;
       const wasImporting = Boolean(importInFlight.current);
       cancel();
@@ -156,6 +163,9 @@ export function useDataExportImport({
     fileAwaitingSession.current = null;
     fileRequest.current?.abort();
     fileRequest.current = null;
+    setAkegfPreview(null);
+    setAkegfVerification(null);
+    signedSource.current = null;
     setImportWizardOpen(false);
   }, []);
 
@@ -306,14 +316,46 @@ export function useDataExportImport({
         return false;
       }
 
-      const file = await buildExportContent(formatId, payload);
+      const file = formatId === AKEGF_FORMAT
+        ? await buildExportContent(formatId, payload, { english: locale === 'en-US' })
+        : await buildExportContent(formatId, payload);
+      if ((useAuthStore.getState().user?.id || null) !== ownerId) return false;
       triggerFileDownload(file.content, file.mimeType, file.extension, file.fileName);
       return true;
     } catch (error) {
       showToast(`导出失败：${error?.message || '导出模块加载失败'}`, 'error');
       return false;
     }
-  }, [analysisAccounts, analysisAvailability, currentGameUid, currentPoolId, history, locale, pools, setSyncing, showToast, triggerFileDownload, user]);
+  }, [analysisAccounts, analysisAvailability, currentGameUid, currentPoolId, history, locale, ownerId, pools, setSyncing, showToast, triggerFileDownload, user]);
+
+  const handleExportAkegf = useCallback(scopeOrOptions => exportByFormat(scopeOrOptions, AKEGF_FORMAT), [exportByFormat]);
+
+  const exportAkegfPreview = useCallback(async () => {
+    if (!akegfPreview) return;
+    const signal = fileRequest.current?.signal;
+    try {
+      const { buildAkegfDownload } = await import('../../utils/akegf.js');
+      if (signal?.aborted) return;
+      const file = buildAkegfDownload(akegfPreview.endfield, { english: locale === 'en-US' });
+      triggerFileDownload(file.content, file.mimeType, file.extension, file.fileName);
+    } catch (error) {
+      showToast(error.message, 'error');
+    }
+  }, [akegfPreview, locale, showToast, triggerFileDownload]);
+
+  const downloadSignedAkegf = useCallback(() => {
+    if (!signedSource.current || !['verified', 'example'].includes(akegfVerification?.status)) return;
+    triggerFileDownload(signedSource.current, 'application/json;charset=utf-8', 'json', 'endfield-akegf-v1.2.json');
+  }, [akegfVerification, triggerFileDownload]);
+
+  const saveSignedAkegf = useCallback(async () => {
+    const source = signedSource.current;
+    const signal = fileRequest.current?.signal;
+    if (!ownerId || !source || akegfVerification?.status !== 'verified' || !signal) throw new Error('请重新打开已验签档案并登录。');
+    const { saveAkegfArchive } = await import('../../services/dataWorkbenchService.js');
+    const result = await saveAkegfArchive(source, { expectedOwnerId: ownerId, signal });
+    if (!result?.digest) throw new Error('服务器没有返回档案保存结果。');
+  }, [akegfVerification, ownerId]);
 
   // 通用导出函数 - JSON
   const handleExportJSON = useCallback((scopeOrOptions) => {
@@ -352,6 +394,7 @@ export function useDataExportImport({
   // 导入文件处理
   const parseImportFile = useCallback((file) => {
     fileRequest.current?.abort();
+    signedSource.current = null;
     const request = new AbortController();
     fileRequest.current = request;
     const canPublish = () => !request.signal.aborted && (useAuthStore.getState().user?.id || null) === ownerId;
@@ -387,6 +430,28 @@ export function useDataExportImport({
         const importedData = isExcel && typeof Worker === 'function'
           ? await parseXlsxOffThread(e.target.result, importOptions, request.signal)
           : await parseImportFileContent(e.target.result, importOptions);
+        if (isAkegfArchive(importedData)) {
+          const { validateAkegfArchive } = await import('../../utils/akegf.js');
+          if (!canPublish()) return;
+          const archive = validateAkegfArchive(importedData, { english: locale === 'en-US' });
+          if (archive.info.version === 'v1.1') {
+            setAkegfVerification({ status: 'unsigned' });
+            setAkegfPreview(archive);
+            return;
+          }
+          const { verifyAkegfSignedText } = await import('../../utils/akegfSignature.js');
+          const rawText = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await file.arrayBuffer());
+          if (!canPublish()) return;
+          setAkegfVerification({ status: 'checking' });
+          setAkegfPreview(archive);
+          const { status, provider } = await verifyAkegfSignedText(rawText, { signal: request.signal });
+          if (canPublish()) {
+            signedSource.current = ['verified', 'example'].includes(status) ? rawText : null;
+            setAkegfVerification({ status, provider, canSave: Boolean(user && supabase && file.size <= AKEGF_ARCHIVE_STORAGE_LIMIT),
+              tooLargeToSave: file.size > AKEGF_ARCHIVE_STORAGE_LIMIT });
+          }
+          return;
+        }
         if (importedData?.code === 0 && Array.isArray(importedData.data?.list)) await loadRescueDirectory();
         if (!canPublish()) return;
 
@@ -457,7 +522,7 @@ export function useDataExportImport({
     } else {
       reader.readAsText(file);
     }
-  }, [closeImportWizard, ownerId, pools, setPendingImport, showToast, user]);
+  }, [closeImportWizard, locale, ownerId, pools, setPendingImport, showToast, user]);
 
   const handleImportFile = useCallback(event => {
     const file = event.target.files[0];
@@ -737,6 +802,12 @@ export function useDataExportImport({
 
   return {
     pendingImport,
+    akegfPreview,
+    akegfVerification,
+    downloadSignedAkegf,
+    saveSignedAkegf,
+    exportAkegfPreview,
+    handleExportAkegf,
     setPendingImport,
     importWizardOpen,
     openImportWizard,
