@@ -91,7 +91,9 @@ export async function deleteWorkbenchEntry({ id, expectedRevision, reason }) {
 }
 
 export async function listAccountDataRevisions() {
-  return request('GET', null, '?mode=revisions');
+  const data = await request('GET', null, '?mode=revisions');
+  if (!Array.isArray(data?.versions)) throw new Error('修改记录暂不可用，请刷新记录后重试。');
+  return data;
 }
 
 export async function listAkegfArchives(options) {

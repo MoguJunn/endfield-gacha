@@ -3,6 +3,8 @@ import { validateWorkbenchRules } from '../shared/workbenchRules.js';
 import { computeWorkbenchMetrics } from '../shared/dataWorkbenchMetrics.js';
 import { normalizeWorkspaceSubmission } from '../api/_lib/dataWorkbench.js';
 
+const REVISIONS_UNAVAILABLE = { success: false, error: '当前预览未启用修改记录。请使用 --revisions 启动带本地数据库的预览。' };
+
 export function createWorkbenchPreviewApi({ pools, entities, initialHistory = [] }) {
   let history = structuredClone(initialHistory);
   let entries = [];
@@ -24,6 +26,10 @@ export function createWorkbenchPreviewApi({ pools, entities, initialHistory = []
   async function handle(req, url, json) {
     if (url.pathname !== '/api/data-workbench') return false;
     if (req.method === 'GET') {
+      if (url.searchParams.get('mode') === 'revisions') {
+        json(501, REVISIONS_UNAVAILABLE);
+        return true;
+      }
       if (url.searchParams.has('commitId')) {
         const result = commits.get(url.searchParams.get('commitId'))?.result;
         json(result ? 200 : 404, result ? { success: true, result } : { success: false, error: '尚无提交结果' });
@@ -37,6 +43,10 @@ export function createWorkbenchPreviewApi({ pools, entities, initialHistory = []
     for await (const chunk of req) { raw += chunk; if (raw.length > 1024 * 1024) { json(413, { success: false, error: '本地草稿过大' }); return true; } }
     try {
       const body = JSON.parse(raw);
+      if (body.mode === 'revisions') {
+        json(501, REVISIONS_UNAVAILABLE);
+        return true;
+      }
       if (body.mode === 'pool-workspace') normalizeWorkspaceSubmission(body);
       const hash = contentHash(body);
       const previous = commits.get(body.commitId);
