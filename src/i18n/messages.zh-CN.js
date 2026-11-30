@@ -134,7 +134,7 @@ const messages = {
   "donations.process.public.description": "主页与本页面同步展示头像、名称、金额和用途，接受用户监督。",
   "donations.ledgerTitle": "完整捐赠名单",
   "donations.ledgerSubtitle": "当前已确认并同意公开展示的捐赠记录如下。",
-  "donations.ledgerMonth": "记录月份：{month}",
+  "donations.ledgerMonth": "捐赠日期：{month}",
   "donations.communityTitle": "捐赠后也欢迎加入用户群",
   "donations.communityDescription": "加入群组可关注站点进度、抽奖安排并直接反馈建议。",
   "home.mobile.loggedIn": "已登录",
