@@ -3,10 +3,10 @@
 --
 -- 说明:
 --   1. 此文件由 scripts/generate-supabase-baseline.mjs 自动生成
---   2. 合并 supabase/archive/migrations/ 与 supabase/migrations/ 中的标准前向迁移
+--   2. 合并主站前向迁移，在主站 190 号迁移前加载锁文件固定的 open-lottery 建表迁移
 --   3. 不包含 supabase/manual/ 下的 destructive / rollback / data-backfill 脚本
---   4. 生成时间: 2026-11-07T13:09:50.214Z
---   5. 覆盖范围: archive/001_init_tables.sql -> active/2026110705_release_471.sql
+--   4. 生成时间: 2026-11-29T09:39:02.424Z
+--   5. 覆盖范围: archive/001_init_tables.sql -> active/2026112911_match_staged_official_file_history.sql
 -- ============================================
 
 -- >>> BEGIN MIGRATION: archive/001_init_tables.sql
@@ -36028,6 +36028,1940 @@ COMMIT;
 NOTIFY pgrst, 'reload schema';
 -- <<< END MIGRATION: active/189_remove_pool_type_sentinel_record.sql
 
+-- >>> BEGIN MIGRATION: open-lottery/160_create_summer_lottery.sql
+BEGIN;
+
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+CREATE TABLE IF NOT EXISTS public.summer_lottery_campaigns (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  starts_at TIMESTAMPTZ NOT NULL,
+  closes_at TIMESTAMPTZ NOT NULL,
+  draws_at TIMESTAMPTZ NOT NULL,
+  status TEXT NOT NULL DEFAULT 'scheduled'
+    CHECK (status IN ('scheduled', 'open', 'closed', 'drawn', 'cancelled')),
+  prize_plan JSONB NOT NULL DEFAULT '{"first":2,"second":2}'::JSONB,
+  seed_commitment TEXT,
+  seed_reveal TEXT,
+  public_randomness_chain TEXT NOT NULL,
+  public_randomness_round BIGINT NOT NULL CHECK (public_randomness_round > 0),
+  public_randomness TEXT,
+  public_randomness_signature TEXT,
+  candidate_manifest_hash TEXT,
+  drawn_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CHECK (starts_at < closes_at),
+  CHECK (closes_at <= draws_at),
+  CHECK ((prize_plan->>'first')::INTEGER >= 0),
+  CHECK ((prize_plan->>'second')::INTEGER >= 0)
+);
+
+CREATE TABLE IF NOT EXISTS public.summer_lottery_entries (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  public_id UUID NOT NULL DEFAULT gen_random_uuid() UNIQUE,
+  entry_number BIGINT GENERATED ALWAYS AS IDENTITY,
+  campaign_id TEXT NOT NULL REFERENCES public.summer_lottery_campaigns(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  contact_type TEXT NOT NULL CHECK (contact_type ~ '^[a-z][a-z0-9_-]{1,31}$'),
+  contact_value TEXT NOT NULL CONSTRAINT summer_lottery_entries_contact_envelope_check CHECK (
+    char_length(contact_value) BETWEEN 50 AND 2048
+    AND contact_value ~ '^olc1\.[A-Za-z0-9_-]{1,32}\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{3}[A-Za-z0-9_-]*\.[A-Za-z0-9_-]{22}$'
+  ),
+  notification_confirmed_at TIMESTAMPTZ,
+  eligible BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (campaign_id, user_id),
+  UNIQUE (campaign_id, entry_number)
+);
+
+CREATE TABLE IF NOT EXISTS public.summer_lottery_winners (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  campaign_id TEXT NOT NULL REFERENCES public.summer_lottery_campaigns(id) ON DELETE CASCADE,
+  entry_id UUID NOT NULL REFERENCES public.summer_lottery_entries(id) ON DELETE RESTRICT,
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE RESTRICT,
+  prize_tier TEXT NOT NULL CHECK (prize_tier IN ('first', 'second')),
+  winner_order INTEGER NOT NULL CHECK (winner_order > 0),
+  claim_status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (claim_status IN ('pending', 'contacted', 'claimed', 'expired')),
+  selected_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (campaign_id, user_id),
+  UNIQUE (campaign_id, prize_tier, winner_order)
+);
+
+CREATE TABLE IF NOT EXISTS public.summer_lottery_sso_tickets (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  ticket_hash TEXT NOT NULL UNIQUE,
+  state_hash TEXT NOT NULL,
+  audience TEXT NOT NULL,
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  main_session_id UUID NOT NULL REFERENCES public.app_sessions(id) ON DELETE CASCADE,
+  expires_at TIMESTAMPTZ NOT NULL,
+  consumed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_summer_lottery_sso_ticket_expiry
+  ON public.summer_lottery_sso_tickets (expires_at)
+  WHERE consumed_at IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_summer_lottery_sso_one_pending_per_main_session
+  ON public.summer_lottery_sso_tickets (main_session_id)
+  WHERE consumed_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS public.summer_lottery_sessions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  source_main_session_id UUID NOT NULL REFERENCES public.app_sessions(id) ON DELETE CASCADE,
+  session_token_hash TEXT NOT NULL UNIQUE,
+  csrf_token_hash TEXT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  revoked_at TIMESTAMPTZ,
+  revoke_reason TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_summer_lottery_sessions_user_active
+  ON public.summer_lottery_sessions (user_id, expires_at DESC)
+  WHERE revoked_at IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_summer_lottery_one_active_per_main_session
+  ON public.summer_lottery_sessions (source_main_session_id)
+  WHERE revoked_at IS NULL;
+
+ALTER TABLE public.summer_lottery_campaigns ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.summer_lottery_entries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.summer_lottery_winners ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.summer_lottery_sso_tickets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.summer_lottery_sessions ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON TABLE public.summer_lottery_campaigns FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.summer_lottery_entries FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.summer_lottery_winners FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.summer_lottery_sso_tickets FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.summer_lottery_sessions FROM PUBLIC, anon, authenticated;
+
+GRANT ALL ON TABLE public.summer_lottery_campaigns TO service_role;
+GRANT ALL ON TABLE public.summer_lottery_entries TO service_role;
+GRANT ALL ON TABLE public.summer_lottery_winners TO service_role;
+GRANT ALL ON TABLE public.summer_lottery_sso_tickets TO service_role;
+GRANT ALL ON TABLE public.summer_lottery_sessions TO service_role;
+GRANT USAGE, SELECT ON SEQUENCE public.summer_lottery_entries_entry_number_seq TO service_role;
+
+CREATE OR REPLACE FUNCTION public.exchange_summer_lottery_sso_ticket(
+  p_ticket_hash TEXT,
+  p_state_hash TEXT,
+  p_audience TEXT,
+  p_session_token_hash TEXT,
+  p_csrf_token_hash TEXT,
+  p_expires_at TIMESTAMPTZ
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_ticket public.summer_lottery_sso_tickets%ROWTYPE;
+  v_main_session public.app_sessions%ROWTYPE;
+  v_session public.summer_lottery_sessions%ROWTYPE;
+BEGIN
+  IF COALESCE(auth.role(), '') <> 'service_role' THEN
+    RAISE EXCEPTION 'service_role_required' USING ERRCODE = '42501';
+  END IF;
+
+  UPDATE public.summer_lottery_sso_tickets AS ticket
+  SET consumed_at = NOW()
+  WHERE ticket.ticket_hash = p_ticket_hash
+    AND ticket.state_hash = p_state_hash
+    AND ticket.audience = p_audience
+    AND ticket.consumed_at IS NULL
+    AND ticket.expires_at > NOW()
+  RETURNING ticket.* INTO v_ticket;
+
+  IF v_ticket.id IS NULL THEN
+    RETURN NULL;
+  END IF;
+
+  SELECT * INTO v_main_session
+  FROM public.app_sessions
+  WHERE id = v_ticket.main_session_id
+    AND user_id = v_ticket.user_id
+    AND revoked_at IS NULL
+    AND expires_at > NOW()
+    AND absolute_expires_at > NOW()
+  FOR SHARE;
+
+  IF v_main_session.id IS NULL THEN
+    RAISE EXCEPTION 'source_main_session_invalid' USING ERRCODE = '28000';
+  END IF;
+
+  IF p_session_token_hash !~ '^[0-9a-f]{64}$'
+     OR p_csrf_token_hash !~ '^[0-9a-f]{64}$'
+     OR p_expires_at <= NOW()
+     OR p_expires_at > NOW() + INTERVAL '30 days' THEN
+    RAISE EXCEPTION 'invalid_lottery_session_material' USING ERRCODE = '22023';
+  END IF;
+
+  UPDATE public.summer_lottery_sessions
+  SET revoked_at = NOW(), revoke_reason = 'replaced_by_new_sso_session'
+  WHERE source_main_session_id = v_ticket.main_session_id
+    AND revoked_at IS NULL;
+
+  INSERT INTO public.summer_lottery_sessions (
+    user_id,
+    source_main_session_id,
+    session_token_hash,
+    csrf_token_hash,
+    expires_at
+  ) VALUES (
+    v_ticket.user_id,
+    v_ticket.main_session_id,
+    p_session_token_hash,
+    p_csrf_token_hash,
+    LEAST(p_expires_at, v_main_session.absolute_expires_at)
+  )
+  RETURNING * INTO v_session;
+
+  RETURN jsonb_build_object(
+    'userId', v_ticket.user_id,
+    'mainSessionId', v_ticket.main_session_id,
+    'lotterySessionId', v_session.id,
+    'expiresAt', v_session.expires_at,
+    'audience', v_ticket.audience,
+    'ticketExpiresAt', v_ticket.expires_at
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.enter_summer_lottery(
+  p_campaign_id TEXT,
+  p_session_token_hash TEXT,
+  p_csrf_token_hash TEXT,
+  p_contact_type TEXT,
+  p_contact_value TEXT,
+  p_notification_confirmed BOOLEAN
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_campaign public.summer_lottery_campaigns%ROWTYPE;
+  v_session public.summer_lottery_sessions%ROWTYPE;
+  v_entry public.summer_lottery_entries%ROWTYPE;
+  v_already_entered BOOLEAN := FALSE;
+BEGIN
+  IF COALESCE(auth.role(), '') <> 'service_role' THEN
+    RAISE EXCEPTION 'service_role_required' USING ERRCODE = '42501';
+  END IF;
+
+  SELECT lottery_session.* INTO v_session
+  FROM public.summer_lottery_sessions AS lottery_session
+  JOIN public.app_sessions AS main_session
+    ON main_session.id = lottery_session.source_main_session_id
+   AND main_session.user_id = lottery_session.user_id
+  WHERE lottery_session.session_token_hash = p_session_token_hash
+    AND lottery_session.csrf_token_hash = p_csrf_token_hash
+    AND lottery_session.revoked_at IS NULL
+    AND lottery_session.expires_at > NOW()
+    AND main_session.revoked_at IS NULL
+    AND main_session.expires_at > NOW()
+    AND main_session.absolute_expires_at > NOW()
+  FOR SHARE OF lottery_session, main_session;
+
+  IF v_session.id IS NULL THEN
+    RAISE EXCEPTION 'lottery_session_invalid' USING ERRCODE = '28000';
+  END IF;
+
+  IF COALESCE(p_contact_type, '') !~ '^[a-z][a-z0-9_-]{1,31}$'
+     OR char_length(COALESCE(p_contact_value, '')) NOT BETWEEN 50 AND 2048
+     OR COALESCE(p_contact_value, '') !~ '^olc1\.[A-Za-z0-9_-]{1,32}\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{3}[A-Za-z0-9_-]*\.[A-Za-z0-9_-]{22}$' THEN
+    RAISE EXCEPTION 'invalid_contact_value' USING ERRCODE = '22023';
+  END IF;
+
+  SELECT * INTO v_campaign
+  FROM public.summer_lottery_campaigns
+  WHERE id = p_campaign_id
+  FOR SHARE;
+
+  IF v_campaign.id IS NULL THEN
+    RAISE EXCEPTION 'campaign_not_found' USING ERRCODE = 'P0002';
+  END IF;
+
+  IF v_campaign.status IN ('closed', 'cancelled', 'drawn')
+     OR v_campaign.seed_commitment IS NULL
+     OR NOW() < v_campaign.starts_at
+     OR NOW() >= v_campaign.closes_at THEN
+    RAISE EXCEPTION 'campaign_not_open' USING ERRCODE = '55000';
+  END IF;
+
+  INSERT INTO public.summer_lottery_entries (
+    campaign_id,
+    user_id,
+    contact_type,
+    contact_value,
+    notification_confirmed_at
+  )
+  VALUES (
+    p_campaign_id,
+    v_session.user_id,
+    p_contact_type,
+    p_contact_value,
+    CASE WHEN COALESCE(p_notification_confirmed, FALSE) THEN NOW() ELSE NULL END
+  )
+  ON CONFLICT (campaign_id, user_id) DO NOTHING
+  RETURNING * INTO v_entry;
+
+  IF v_entry.id IS NULL THEN
+    v_already_entered := TRUE;
+    SELECT * INTO v_entry
+    FROM public.summer_lottery_entries
+    WHERE campaign_id = p_campaign_id AND user_id = v_session.user_id;
+  END IF;
+
+  RETURN jsonb_build_object(
+    'id', v_entry.id,
+    'publicId', v_entry.public_id,
+    'entryNumber', v_entry.entry_number,
+    'eligible', v_entry.eligible,
+    'createdAt', v_entry.created_at,
+    'alreadyEntered', v_already_entered
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.prepare_summer_lottery(
+  p_campaign_id TEXT,
+  p_seed_commitment TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_campaign public.summer_lottery_campaigns%ROWTYPE;
+BEGIN
+  IF COALESCE(auth.role(), '') <> 'service_role' THEN
+    RAISE EXCEPTION 'service_role_required' USING ERRCODE = '42501';
+  END IF;
+
+  IF p_seed_commitment !~ '^[0-9a-f]{64}$' THEN
+    RAISE EXCEPTION 'invalid_seed_commitment' USING ERRCODE = '22023';
+  END IF;
+
+  SELECT * INTO v_campaign
+  FROM public.summer_lottery_campaigns
+  WHERE id = p_campaign_id
+  FOR UPDATE;
+
+  IF v_campaign.id IS NULL THEN
+    RAISE EXCEPTION 'campaign_not_found' USING ERRCODE = 'P0002';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM public.summer_lottery_entries WHERE campaign_id = p_campaign_id
+  ) THEN
+    RAISE EXCEPTION 'campaign_already_has_entries' USING ERRCODE = '55000';
+  END IF;
+
+  IF v_campaign.seed_commitment IS NOT NULL
+     AND v_campaign.seed_commitment <> p_seed_commitment THEN
+    RAISE EXCEPTION 'seed_commitment_already_fixed' USING ERRCODE = '55000';
+  END IF;
+
+  UPDATE public.summer_lottery_campaigns
+  SET seed_commitment = p_seed_commitment,
+      status = CASE WHEN NOW() >= starts_at THEN 'open' ELSE 'scheduled' END,
+      updated_at = NOW()
+  WHERE id = p_campaign_id
+  RETURNING * INTO v_campaign;
+
+  RETURN jsonb_build_object(
+    'campaignId', v_campaign.id,
+    'seedCommitment', v_campaign.seed_commitment,
+    'status', v_campaign.status
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.draw_summer_lottery(
+  p_campaign_id TEXT,
+  p_seed TEXT,
+  p_beacon_round BIGINT,
+  p_beacon_randomness TEXT,
+  p_beacon_signature TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_campaign public.summer_lottery_campaigns%ROWTYPE;
+  v_first_count INTEGER;
+  v_second_count INTEGER;
+  v_entry_count INTEGER;
+  v_candidate_manifest_hash TEXT;
+  v_result JSONB;
+BEGIN
+  IF COALESCE(auth.role(), '') <> 'service_role' THEN
+    RAISE EXCEPTION 'service_role_required' USING ERRCODE = '42501';
+  END IF;
+
+  SELECT * INTO v_campaign
+  FROM public.summer_lottery_campaigns
+  WHERE id = p_campaign_id
+  FOR UPDATE;
+
+  IF v_campaign.id IS NULL THEN
+    RAISE EXCEPTION 'campaign_not_found' USING ERRCODE = 'P0002';
+  END IF;
+
+  IF v_campaign.drawn_at IS NOT NULL OR EXISTS (
+    SELECT 1 FROM public.summer_lottery_winners WHERE campaign_id = p_campaign_id
+  ) THEN
+    IF v_campaign.seed_reveal = p_seed
+       AND v_campaign.public_randomness_round = p_beacon_round
+       AND v_campaign.public_randomness = p_beacon_randomness THEN
+      SELECT jsonb_build_object(
+        'campaignId', p_campaign_id,
+        'entryCount', (
+          SELECT COUNT(*) FROM public.summer_lottery_entries
+          WHERE campaign_id = p_campaign_id AND eligible = TRUE
+        ),
+        'drawnAt', v_campaign.drawn_at,
+        'seedCommitment', v_campaign.seed_commitment,
+        'seedReveal', v_campaign.seed_reveal,
+        'publicRandomnessChain', v_campaign.public_randomness_chain,
+        'publicRandomnessRound', v_campaign.public_randomness_round,
+        'publicRandomness', v_campaign.public_randomness,
+        'publicRandomnessSignature', v_campaign.public_randomness_signature,
+        'candidateManifestHash', v_campaign.candidate_manifest_hash,
+        'winners', COALESCE(jsonb_agg(jsonb_build_object(
+          'userId', winner.user_id,
+          'entryId', winner.entry_id,
+          'prizeTier', winner.prize_tier,
+          'winnerOrder', winner.winner_order
+        ) ORDER BY winner.prize_tier, winner.winner_order), '[]'::JSONB)
+      ) INTO v_result
+      FROM public.summer_lottery_winners AS winner
+      WHERE winner.campaign_id = p_campaign_id;
+      RETURN v_result;
+    END IF;
+    RAISE EXCEPTION 'campaign_already_drawn' USING ERRCODE = '55000';
+  END IF;
+
+  IF NOW() < v_campaign.draws_at THEN
+    RAISE EXCEPTION 'draw_not_open' USING ERRCODE = '55000';
+  END IF;
+
+  IF v_campaign.seed_commitment IS NULL
+     OR encode(digest(p_seed, 'sha256'), 'hex') <> v_campaign.seed_commitment THEN
+    RAISE EXCEPTION 'seed_commitment_mismatch' USING ERRCODE = '22023';
+  END IF;
+
+  IF p_beacon_round <> v_campaign.public_randomness_round
+     OR p_beacon_randomness !~ '^[0-9a-f]{64}$'
+     OR p_beacon_signature !~ '^[0-9a-f]+$'
+     OR length(p_beacon_signature) % 2 <> 0 THEN
+    RAISE EXCEPTION 'public_randomness_invalid' USING ERRCODE = '22023';
+  END IF;
+
+  IF encode(digest(decode(p_beacon_signature, 'hex'), 'sha256'), 'hex') <> p_beacon_randomness THEN
+    RAISE EXCEPTION 'public_randomness_invalid' USING ERRCODE = '22023';
+  END IF;
+
+  v_first_count := GREATEST(0, COALESCE((v_campaign.prize_plan->>'first')::INTEGER, 2));
+  v_second_count := GREATEST(0, COALESCE((v_campaign.prize_plan->>'second')::INTEGER, 2));
+
+  SELECT COUNT(*)::INTEGER INTO v_entry_count
+  FROM public.summer_lottery_entries
+  WHERE campaign_id = p_campaign_id AND eligible = TRUE;
+
+  IF v_entry_count = 0 THEN
+    RAISE EXCEPTION 'campaign_has_no_entries' USING ERRCODE = '55000';
+  END IF;
+
+  SELECT encode(digest(string_agg(public_id::TEXT, E'\n' ORDER BY public_id::TEXT), 'sha256'), 'hex')
+  INTO v_candidate_manifest_hash
+  FROM public.summer_lottery_entries
+  WHERE campaign_id = p_campaign_id AND eligible = TRUE;
+
+  WITH ranked AS MATERIALIZED (
+    SELECT
+      entry.id,
+      entry.user_id,
+      ROW_NUMBER() OVER (
+        ORDER BY digest(
+          p_seed || ':' || p_beacon_randomness || ':' || entry.public_id::TEXT,
+          'sha256'
+        ), entry.public_id
+      ) AS rank_number
+    FROM public.summer_lottery_entries AS entry
+    WHERE entry.campaign_id = p_campaign_id AND entry.eligible = TRUE
+  )
+  INSERT INTO public.summer_lottery_winners (
+    campaign_id,
+    entry_id,
+    user_id,
+    prize_tier,
+    winner_order
+  )
+  SELECT
+    p_campaign_id,
+    ranked.id,
+    ranked.user_id,
+    CASE WHEN ranked.rank_number <= v_first_count THEN 'first' ELSE 'second' END,
+    CASE
+      WHEN ranked.rank_number <= v_first_count THEN ranked.rank_number::INTEGER
+      ELSE (ranked.rank_number - v_first_count)::INTEGER
+    END
+  FROM ranked
+  WHERE ranked.rank_number <= v_first_count + v_second_count;
+
+  UPDATE public.summer_lottery_campaigns
+  SET status = 'drawn',
+      seed_reveal = p_seed,
+      public_randomness = p_beacon_randomness,
+      public_randomness_signature = p_beacon_signature,
+      candidate_manifest_hash = v_candidate_manifest_hash,
+      drawn_at = NOW(),
+      updated_at = NOW()
+  WHERE id = p_campaign_id
+  RETURNING * INTO v_campaign;
+
+  SELECT jsonb_build_object(
+    'campaignId', p_campaign_id,
+    'entryCount', v_entry_count,
+    'drawnAt', v_campaign.drawn_at,
+    'seedCommitment', v_campaign.seed_commitment,
+    'seedReveal', v_campaign.seed_reveal,
+    'publicRandomnessChain', v_campaign.public_randomness_chain,
+    'publicRandomnessRound', v_campaign.public_randomness_round,
+    'publicRandomness', v_campaign.public_randomness,
+    'publicRandomnessSignature', v_campaign.public_randomness_signature,
+    'candidateManifestHash', v_campaign.candidate_manifest_hash,
+    'winners', COALESCE(jsonb_agg(jsonb_build_object(
+      'userId', winner.user_id,
+      'entryId', winner.entry_id,
+      'prizeTier', winner.prize_tier,
+      'winnerOrder', winner.winner_order
+    ) ORDER BY winner.prize_tier, winner.winner_order), '[]'::JSONB)
+  ) INTO v_result
+  FROM public.summer_lottery_winners AS winner
+  WHERE winner.campaign_id = p_campaign_id;
+
+  RETURN v_result;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.exchange_summer_lottery_sso_ticket(TEXT, TEXT, TEXT, TEXT, TEXT, TIMESTAMPTZ) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.enter_summer_lottery(TEXT, TEXT, TEXT, TEXT, TEXT, BOOLEAN) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.prepare_summer_lottery(TEXT, TEXT) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.draw_summer_lottery(TEXT, TEXT, BIGINT, TEXT, TEXT) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.exchange_summer_lottery_sso_ticket(TEXT, TEXT, TEXT, TEXT, TEXT, TIMESTAMPTZ) TO service_role;
+GRANT EXECUTE ON FUNCTION public.enter_summer_lottery(TEXT, TEXT, TEXT, TEXT, TEXT, BOOLEAN) TO service_role;
+GRANT EXECUTE ON FUNCTION public.prepare_summer_lottery(TEXT, TEXT) TO service_role;
+GRANT EXECUTE ON FUNCTION public.draw_summer_lottery(TEXT, TEXT, BIGINT, TEXT, TEXT) TO service_role;
+
+INSERT INTO public.summer_lottery_campaigns (
+  id,
+  title,
+  starts_at,
+  closes_at,
+  draws_at,
+  status,
+  prize_plan,
+  public_randomness_chain,
+  public_randomness_round
+)
+VALUES (
+  'community-lottery',
+  'Community Lottery Example',
+  TIMESTAMPTZ '2020-01-01 00:00:00+00',
+  TIMESTAMPTZ '2099-12-31 23:00:00+00',
+  TIMESTAMPTZ '2099-12-31 23:00:00+00',
+  'scheduled',
+  '{"first":2,"second":2}'::JSONB,
+  '52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971',
+  31618612
+)
+ON CONFLICT (id) DO NOTHING;
+
+NOTIFY pgrst, 'reload schema';
+
+COMMIT;
+-- <<< END MIGRATION: open-lottery/160_create_summer_lottery.sql
+
+-- >>> BEGIN MIGRATION: open-lottery/161_require_encrypted_lottery_contacts.sql
+BEGIN;
+
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM public.summer_lottery_entries
+    WHERE contact_value !~ '^olc1\.[A-Za-z0-9_-]{1,32}\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{3}[A-Za-z0-9_-]*\.[A-Za-z0-9_-]{22}$'
+  ) THEN
+    RAISE EXCEPTION 'unencrypted_summer_lottery_contacts_require_manual_migration'
+      USING ERRCODE = '55000';
+  END IF;
+END;
+$$;
+
+ALTER TABLE public.summer_lottery_entries
+  DROP CONSTRAINT IF EXISTS summer_lottery_entries_contact_value_check,
+  DROP CONSTRAINT IF EXISTS summer_lottery_entries_contact_envelope_check;
+
+ALTER TABLE public.summer_lottery_entries
+  ADD CONSTRAINT summer_lottery_entries_contact_envelope_check CHECK (
+    char_length(contact_value) BETWEEN 50 AND 2048
+    AND contact_value ~ '^olc1\.[A-Za-z0-9_-]{1,32}\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{3}[A-Za-z0-9_-]*\.[A-Za-z0-9_-]{22}$'
+  );
+
+CREATE OR REPLACE FUNCTION public.enter_summer_lottery(
+  p_campaign_id TEXT,
+  p_session_token_hash TEXT,
+  p_csrf_token_hash TEXT,
+  p_contact_type TEXT,
+  p_contact_value TEXT,
+  p_notification_confirmed BOOLEAN
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_campaign public.summer_lottery_campaigns%ROWTYPE;
+  v_session public.summer_lottery_sessions%ROWTYPE;
+  v_entry public.summer_lottery_entries%ROWTYPE;
+  v_already_entered BOOLEAN := FALSE;
+BEGIN
+  IF COALESCE(auth.role(), '') <> 'service_role' THEN
+    RAISE EXCEPTION 'service_role_required' USING ERRCODE = '42501';
+  END IF;
+
+  SELECT lottery_session.* INTO v_session
+  FROM public.summer_lottery_sessions AS lottery_session
+  JOIN public.app_sessions AS main_session
+    ON main_session.id = lottery_session.source_main_session_id
+   AND main_session.user_id = lottery_session.user_id
+  WHERE lottery_session.session_token_hash = p_session_token_hash
+    AND lottery_session.csrf_token_hash = p_csrf_token_hash
+    AND lottery_session.revoked_at IS NULL
+    AND lottery_session.expires_at > NOW()
+    AND main_session.revoked_at IS NULL
+    AND main_session.expires_at > NOW()
+    AND main_session.absolute_expires_at > NOW()
+  FOR SHARE OF lottery_session, main_session;
+
+  IF v_session.id IS NULL THEN
+    RAISE EXCEPTION 'lottery_session_invalid' USING ERRCODE = '28000';
+  END IF;
+
+  IF COALESCE(p_contact_type, '') !~ '^[a-z][a-z0-9_-]{1,31}$'
+     OR char_length(COALESCE(p_contact_value, '')) NOT BETWEEN 50 AND 2048
+     OR COALESCE(p_contact_value, '') !~ '^olc1\.[A-Za-z0-9_-]{1,32}\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{3}[A-Za-z0-9_-]*\.[A-Za-z0-9_-]{22}$' THEN
+    RAISE EXCEPTION 'invalid_contact_value' USING ERRCODE = '22023';
+  END IF;
+
+  SELECT * INTO v_campaign
+  FROM public.summer_lottery_campaigns
+  WHERE id = p_campaign_id
+  FOR SHARE;
+
+  IF v_campaign.id IS NULL THEN
+    RAISE EXCEPTION 'campaign_not_found' USING ERRCODE = 'P0002';
+  END IF;
+
+  IF v_campaign.status IN ('closed', 'cancelled', 'drawn')
+     OR v_campaign.seed_commitment IS NULL
+     OR NOW() < v_campaign.starts_at
+     OR NOW() >= v_campaign.closes_at THEN
+    RAISE EXCEPTION 'campaign_not_open' USING ERRCODE = '55000';
+  END IF;
+
+  INSERT INTO public.summer_lottery_entries (
+    campaign_id,
+    user_id,
+    contact_type,
+    contact_value,
+    notification_confirmed_at
+  )
+  VALUES (
+    p_campaign_id,
+    v_session.user_id,
+    p_contact_type,
+    p_contact_value,
+    CASE WHEN COALESCE(p_notification_confirmed, FALSE) THEN NOW() ELSE NULL END
+  )
+  ON CONFLICT (campaign_id, user_id) DO NOTHING
+  RETURNING * INTO v_entry;
+
+  IF v_entry.id IS NULL THEN
+    v_already_entered := TRUE;
+    SELECT * INTO v_entry
+    FROM public.summer_lottery_entries
+    WHERE campaign_id = p_campaign_id AND user_id = v_session.user_id;
+  END IF;
+
+  RETURN jsonb_build_object(
+    'id', v_entry.id,
+    'publicId', v_entry.public_id,
+    'entryNumber', v_entry.entry_number,
+    'eligible', v_entry.eligible,
+    'createdAt', v_entry.created_at,
+    'alreadyEntered', v_already_entered
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.enter_summer_lottery(TEXT, TEXT, TEXT, TEXT, TEXT, BOOLEAN)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.enter_summer_lottery(TEXT, TEXT, TEXT, TEXT, TEXT, BOOLEAN)
+  TO service_role;
+
+COMMIT;
+-- <<< END MIGRATION: open-lottery/161_require_encrypted_lottery_contacts.sql
+
+-- >>> BEGIN MIGRATION: open-lottery/162_add_lottery_contact_retention.sql
+BEGIN;
+
+ALTER TABLE public.summer_lottery_campaigns
+  ADD COLUMN IF NOT EXISTS contact_retention_until TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS contacts_cleared_at TIMESTAMPTZ;
+
+UPDATE public.summer_lottery_campaigns
+SET contact_retention_until = draws_at + INTERVAL '30 days'
+WHERE contact_retention_until IS NULL;
+
+ALTER TABLE public.summer_lottery_campaigns
+  ALTER COLUMN contact_retention_until SET NOT NULL,
+  DROP CONSTRAINT IF EXISTS summer_lottery_campaigns_contact_retention_check;
+
+ALTER TABLE public.summer_lottery_campaigns
+  ADD CONSTRAINT summer_lottery_campaigns_contact_retention_check CHECK (
+    contact_retention_until >= draws_at
+    AND (contacts_cleared_at IS NULL OR contacts_cleared_at >= drawn_at)
+  );
+
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM public.summer_lottery_entries
+    WHERE contact_value IS NOT NULL
+      AND NOT (
+        char_length(contact_value) BETWEEN 50 AND 2048
+        AND contact_value ~ '^olc1\.[A-Za-z0-9_-]{1,32}\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{3}[A-Za-z0-9_-]*\.[A-Za-z0-9_-]{22}$'
+      )
+  ) THEN
+    RAISE EXCEPTION 'unencrypted_summer_lottery_contacts_require_manual_migration'
+      USING ERRCODE = '55000';
+  END IF;
+END;
+$$;
+
+ALTER TABLE public.summer_lottery_entries
+  ALTER COLUMN contact_value DROP NOT NULL,
+  DROP CONSTRAINT IF EXISTS summer_lottery_entries_contact_value_check,
+  DROP CONSTRAINT IF EXISTS summer_lottery_entries_contact_envelope_check;
+
+ALTER TABLE public.summer_lottery_entries
+  ADD CONSTRAINT summer_lottery_entries_contact_envelope_check CHECK (
+    contact_value IS NULL
+    OR (
+      char_length(contact_value) BETWEEN 50 AND 2048
+      AND contact_value ~ '^olc1\.[A-Za-z0-9_-]{1,32}\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{3}[A-Za-z0-9_-]*\.[A-Za-z0-9_-]{22}$'
+    )
+  );
+
+CREATE TABLE IF NOT EXISTS public.summer_lottery_contact_access_audit (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  campaign_id TEXT NOT NULL,
+  entry_id UUID,
+  actor_user_id UUID,
+  operation TEXT NOT NULL CHECK (
+    operation IN ('contact_read', 'contact_manual_purge', 'contact_retention_purge')
+  ),
+  reason TEXT NOT NULL CHECK (
+    char_length(reason) BETWEEN 3 AND 200
+    AND reason !~ E'[\r\n]'
+  ),
+  affected_count INTEGER NOT NULL DEFAULT 1 CHECK (affected_count >= 0),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_summer_lottery_contact_audit_campaign
+  ON public.summer_lottery_contact_access_audit (campaign_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_summer_lottery_contact_audit_entry
+  ON public.summer_lottery_contact_access_audit (entry_id, created_at DESC)
+  WHERE entry_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_summer_lottery_contact_retention_due
+  ON public.summer_lottery_campaigns (contact_retention_until)
+  WHERE contacts_cleared_at IS NULL;
+
+ALTER TABLE public.summer_lottery_contact_access_audit ENABLE ROW LEVEL SECURITY;
+
+CREATE OR REPLACE FUNCTION public.prevent_summer_lottery_contact_audit_mutation()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+BEGIN
+  RAISE EXCEPTION 'summer_lottery_contact_audit_immutable'
+    USING ERRCODE = '55000';
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_summer_lottery_contact_audit_no_update_delete
+  ON public.summer_lottery_contact_access_audit;
+CREATE TRIGGER trg_summer_lottery_contact_audit_no_update_delete
+BEFORE UPDATE OR DELETE ON public.summer_lottery_contact_access_audit
+FOR EACH ROW
+EXECUTE FUNCTION public.prevent_summer_lottery_contact_audit_mutation();
+
+DROP TRIGGER IF EXISTS trg_summer_lottery_contact_audit_no_truncate
+  ON public.summer_lottery_contact_access_audit;
+CREATE TRIGGER trg_summer_lottery_contact_audit_no_truncate
+BEFORE TRUNCATE ON public.summer_lottery_contact_access_audit
+FOR EACH STATEMENT
+EXECUTE FUNCTION public.prevent_summer_lottery_contact_audit_mutation();
+
+CREATE OR REPLACE FUNCTION public.list_summer_lottery_contact_targets(
+  p_campaign_id TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_result JSONB;
+BEGIN
+  IF COALESCE(auth.role(), '') <> 'service_role' THEN
+    RAISE EXCEPTION 'service_role_required' USING ERRCODE = '42501';
+  END IF;
+
+  IF NULLIF(btrim(COALESCE(p_campaign_id, '')), '') IS NULL THEN
+    RAISE EXCEPTION 'campaign_id_required' USING ERRCODE = '22023';
+  END IF;
+
+  SELECT jsonb_build_object(
+    'campaignId', campaign.id,
+    'contactRetentionUntil', campaign.contact_retention_until,
+    'contactsClearedAt', campaign.contacts_cleared_at,
+    'targets', COALESCE(jsonb_agg(jsonb_build_object(
+      'entryId', entry.id,
+      'publicId', entry.public_id,
+      'entryNumber', entry.entry_number,
+      'prizeTier', winner.prize_tier,
+      'winnerOrder', winner.winner_order,
+      'claimStatus', winner.claim_status,
+      'contactType', entry.contact_type,
+      'contactAvailable', entry.contact_value IS NOT NULL
+    ) ORDER BY winner.prize_tier, winner.winner_order)
+      FILTER (WHERE entry.id IS NOT NULL), '[]'::JSONB)
+  )
+  INTO v_result
+  FROM public.summer_lottery_campaigns AS campaign
+  LEFT JOIN public.summer_lottery_winners AS winner
+    ON winner.campaign_id = campaign.id
+  LEFT JOIN public.summer_lottery_entries AS entry
+    ON entry.id = winner.entry_id
+  WHERE campaign.id = p_campaign_id
+  GROUP BY campaign.id;
+
+  IF v_result IS NULL THEN
+    RAISE EXCEPTION 'campaign_not_found' USING ERRCODE = 'P0002';
+  END IF;
+
+  RETURN v_result;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.read_summer_lottery_contact(
+  p_entry_id UUID,
+  p_actor_user_id UUID,
+  p_reason TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_entry RECORD;
+  v_reason TEXT := NULLIF(btrim(COALESCE(p_reason, '')), '');
+BEGIN
+  IF COALESCE(auth.role(), '') <> 'service_role' THEN
+    RAISE EXCEPTION 'service_role_required' USING ERRCODE = '42501';
+  END IF;
+
+  IF p_entry_id IS NULL
+     OR p_actor_user_id IS NULL
+     OR v_reason IS NULL
+     OR char_length(v_reason) NOT BETWEEN 3 AND 200
+     OR v_reason ~ E'[\r\n]' THEN
+    RAISE EXCEPTION 'invalid_contact_access_request' USING ERRCODE = '22023';
+  END IF;
+
+  SELECT
+    entry.id,
+    entry.campaign_id,
+    entry.contact_type,
+    entry.contact_value,
+    campaign.contact_retention_until,
+    winner.claim_status
+  INTO v_entry
+  FROM public.summer_lottery_entries AS entry
+  JOIN public.summer_lottery_campaigns AS campaign
+    ON campaign.id = entry.campaign_id
+  JOIN public.summer_lottery_winners AS winner
+    ON winner.entry_id = entry.id
+   AND winner.campaign_id = entry.campaign_id
+  WHERE entry.id = p_entry_id
+    AND campaign.status = 'drawn'
+    AND campaign.drawn_at IS NOT NULL
+  FOR SHARE OF entry, campaign, winner;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'contact_entry_not_available' USING ERRCODE = 'P0002';
+  END IF;
+  IF NOW() >= v_entry.contact_retention_until THEN
+    RAISE EXCEPTION 'contact_retention_expired' USING ERRCODE = '55000';
+  END IF;
+  IF v_entry.contact_value IS NULL THEN
+    RAISE EXCEPTION 'contact_already_cleared' USING ERRCODE = '55000';
+  END IF;
+
+  INSERT INTO public.summer_lottery_contact_access_audit (
+    campaign_id, entry_id, actor_user_id, operation, reason, affected_count
+  ) VALUES (
+    v_entry.campaign_id, v_entry.id, p_actor_user_id,
+    'contact_read', v_reason, 1
+  );
+
+  RETURN jsonb_build_object(
+    'entryId', v_entry.id,
+    'campaignId', v_entry.campaign_id,
+    'contactType', v_entry.contact_type,
+    'contactValue', v_entry.contact_value,
+    'claimStatus', v_entry.claim_status,
+    'contactRetentionUntil', v_entry.contact_retention_until
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.inspect_summer_lottery_contact_storage(
+  p_campaign_id TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_result JSONB;
+BEGIN
+  IF COALESCE(auth.role(), '') <> 'service_role' THEN
+    RAISE EXCEPTION 'service_role_required' USING ERRCODE = '42501';
+  END IF;
+
+  SELECT jsonb_build_object(
+    'campaignId', p_campaign_id,
+    'entryCount', COUNT(*),
+    'encryptedCount', COUNT(*) FILTER (
+      WHERE contact_value ~ '^olc1\.[A-Za-z0-9_-]{1,32}\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{3}[A-Za-z0-9_-]*\.[A-Za-z0-9_-]{22}$'
+    ),
+    'clearedCount', COUNT(*) FILTER (WHERE contact_value IS NULL),
+    'invalidCount', COUNT(*) FILTER (
+      WHERE contact_value IS NOT NULL
+        AND contact_value !~ '^olc1\.[A-Za-z0-9_-]{1,32}\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{3}[A-Za-z0-9_-]*\.[A-Za-z0-9_-]{22}$'
+    )
+  )
+  INTO v_result
+  FROM public.summer_lottery_entries
+  WHERE campaign_id = p_campaign_id;
+
+  RETURN v_result;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.purge_summer_lottery_contact(
+  p_entry_id UUID,
+  p_actor_user_id UUID,
+  p_reason TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_entry RECORD;
+  v_reason TEXT := NULLIF(btrim(COALESCE(p_reason, '')), '');
+  v_cleared BOOLEAN := FALSE;
+BEGIN
+  IF COALESCE(auth.role(), '') <> 'service_role' THEN
+    RAISE EXCEPTION 'service_role_required' USING ERRCODE = '42501';
+  END IF;
+
+  IF p_entry_id IS NULL
+     OR p_actor_user_id IS NULL
+     OR v_reason IS NULL
+     OR char_length(v_reason) NOT BETWEEN 3 AND 200
+     OR v_reason ~ E'[\r\n]' THEN
+    RAISE EXCEPTION 'invalid_contact_purge_request' USING ERRCODE = '22023';
+  END IF;
+
+  SELECT entry.id, entry.campaign_id, entry.contact_value
+  INTO v_entry
+  FROM public.summer_lottery_entries AS entry
+  JOIN public.summer_lottery_winners AS winner
+    ON winner.entry_id = entry.id
+   AND winner.campaign_id = entry.campaign_id
+  WHERE entry.id = p_entry_id
+  FOR UPDATE OF entry;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'contact_entry_not_available' USING ERRCODE = 'P0002';
+  END IF;
+
+  IF v_entry.contact_value IS NOT NULL THEN
+    UPDATE public.summer_lottery_entries
+    SET contact_value = NULL
+    WHERE id = v_entry.id;
+    v_cleared := TRUE;
+
+    INSERT INTO public.summer_lottery_contact_access_audit (
+      campaign_id, entry_id, actor_user_id, operation, reason, affected_count
+    ) VALUES (
+      v_entry.campaign_id, v_entry.id, p_actor_user_id,
+      'contact_manual_purge', v_reason, 1
+    );
+  END IF;
+
+  RETURN jsonb_build_object(
+    'entryId', v_entry.id,
+    'campaignId', v_entry.campaign_id,
+    'cleared', v_cleared
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.purge_expired_summer_lottery_contacts(
+  p_campaign_id TEXT,
+  p_actor_user_id UUID DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_campaign public.summer_lottery_campaigns%ROWTYPE;
+  v_cleared_count INTEGER := 0;
+  v_cleared_at TIMESTAMPTZ;
+BEGIN
+  IF COALESCE(auth.role(), '') <> 'service_role' THEN
+    RAISE EXCEPTION 'service_role_required' USING ERRCODE = '42501';
+  END IF;
+
+  SELECT * INTO v_campaign
+  FROM public.summer_lottery_campaigns
+  WHERE id = p_campaign_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'campaign_not_found' USING ERRCODE = 'P0002';
+  END IF;
+  IF v_campaign.status NOT IN ('drawn', 'cancelled') THEN
+    RAISE EXCEPTION 'contact_campaign_not_ready_for_cleanup' USING ERRCODE = '55000';
+  END IF;
+  IF NOW() < v_campaign.contact_retention_until THEN
+    RAISE EXCEPTION 'contact_retention_not_reached' USING ERRCODE = '55000';
+  END IF;
+
+  UPDATE public.summer_lottery_entries
+  SET contact_value = NULL
+  WHERE campaign_id = p_campaign_id
+    AND contact_value IS NOT NULL;
+  GET DIAGNOSTICS v_cleared_count = ROW_COUNT;
+
+  IF v_cleared_count > 0 THEN
+    INSERT INTO public.summer_lottery_contact_access_audit (
+      campaign_id, entry_id, actor_user_id, operation, reason, affected_count
+    ) VALUES (
+      p_campaign_id, NULL, p_actor_user_id,
+      'contact_retention_purge', 'retention_expiry_cleanup', v_cleared_count
+    );
+  END IF;
+
+  UPDATE public.summer_lottery_campaigns
+  SET contacts_cleared_at = COALESCE(contacts_cleared_at, NOW()),
+      updated_at = NOW()
+  WHERE id = p_campaign_id
+  RETURNING contacts_cleared_at INTO v_cleared_at;
+
+  RETURN jsonb_build_object(
+    'campaignId', p_campaign_id,
+    'clearedCount', v_cleared_count,
+    'contactsClearedAt', v_cleared_at
+  );
+END;
+$$;
+
+REVOKE ALL ON TABLE public.summer_lottery_contact_access_audit
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON TABLE public.summer_lottery_contact_access_audit TO service_role;
+
+REVOKE ALL ON TABLE public.summer_lottery_entries FROM service_role;
+GRANT SELECT (
+  id, public_id, entry_number, campaign_id, user_id,
+  notification_confirmed_at, eligible, created_at
+) ON TABLE public.summer_lottery_entries TO service_role;
+REVOKE ALL ON SEQUENCE public.summer_lottery_entries_entry_number_seq FROM service_role;
+
+REVOKE ALL ON FUNCTION public.prevent_summer_lottery_contact_audit_mutation()
+  FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.list_summer_lottery_contact_targets(TEXT)
+  FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.read_summer_lottery_contact(UUID, UUID, TEXT)
+  FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.inspect_summer_lottery_contact_storage(TEXT)
+  FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.purge_summer_lottery_contact(UUID, UUID, TEXT)
+  FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.purge_expired_summer_lottery_contacts(TEXT, UUID)
+  FROM PUBLIC, anon, authenticated, service_role;
+
+GRANT EXECUTE ON FUNCTION public.list_summer_lottery_contact_targets(TEXT)
+  TO service_role;
+GRANT EXECUTE ON FUNCTION public.read_summer_lottery_contact(UUID, UUID, TEXT)
+  TO service_role;
+GRANT EXECUTE ON FUNCTION public.inspect_summer_lottery_contact_storage(TEXT)
+  TO service_role;
+GRANT EXECUTE ON FUNCTION public.purge_summer_lottery_contact(UUID, UUID, TEXT)
+  TO service_role;
+GRANT EXECUTE ON FUNCTION public.purge_expired_summer_lottery_contacts(TEXT, UUID)
+  TO service_role;
+
+NOTIFY pgrst, 'reload schema';
+
+COMMIT;
+-- <<< END MIGRATION: open-lottery/162_add_lottery_contact_retention.sql
+
+-- >>> BEGIN MIGRATION: open-lottery/163_add_lottery_shared_rate_limits.sql
+BEGIN;
+
+CREATE TABLE IF NOT EXISTS public.summer_lottery_rate_limit_config (
+  action TEXT PRIMARY KEY CHECK (action ~ '^[a-z][a-z0-9_]{2,63}$'),
+  max_attempts INTEGER NOT NULL CHECK (max_attempts BETWEEN 1 AND 10000),
+  window_seconds INTEGER NOT NULL CHECK (window_seconds BETWEEN 1 AND 86400)
+);
+
+INSERT INTO public.summer_lottery_rate_limit_config (
+  action,
+  max_attempts,
+  window_seconds
+) VALUES
+  ('gateway_snapshot', 240, 60),
+  ('gateway_exchange', 30, 60),
+  ('gateway_enter', 10, 600),
+  ('gateway_logout', 20, 60),
+  ('gateway_prepare', 5, 60),
+  ('gateway_draw', 5, 60),
+  ('gateway_health', 60, 60),
+  ('sso_start', 20, 60)
+ON CONFLICT (action) DO UPDATE SET
+  max_attempts = EXCLUDED.max_attempts,
+  window_seconds = EXCLUDED.window_seconds;
+
+CREATE TABLE IF NOT EXISTS public.summer_lottery_rate_limit_buckets (
+  identifier_hash TEXT NOT NULL CHECK (identifier_hash ~ '^[0-9a-f]{64}$'),
+  action TEXT NOT NULL REFERENCES public.summer_lottery_rate_limit_config(action)
+    ON UPDATE CASCADE ON DELETE RESTRICT,
+  window_started_at TIMESTAMPTZ NOT NULL,
+  request_count INTEGER NOT NULL CHECK (request_count >= 1),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (identifier_hash, action, window_started_at)
+);
+
+CREATE INDEX IF NOT EXISTS idx_summer_lottery_rate_limit_expiry
+  ON public.summer_lottery_rate_limit_buckets (window_started_at);
+
+ALTER TABLE public.summer_lottery_rate_limit_config ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.summer_lottery_rate_limit_buckets ENABLE ROW LEVEL SECURITY;
+
+CREATE OR REPLACE FUNCTION public.consume_summer_lottery_rate_limit(
+  p_identifier_hash TEXT,
+  p_action TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+DECLARE
+  v_config public.summer_lottery_rate_limit_config%ROWTYPE;
+  v_now TIMESTAMPTZ := clock_timestamp();
+  v_window_started_at TIMESTAMPTZ;
+  v_window_ends_at TIMESTAMPTZ;
+  v_request_count INTEGER;
+  v_retry_after INTEGER;
+BEGIN
+  IF p_identifier_hash IS NULL
+     OR p_identifier_hash !~ '^[0-9a-f]{64}$'
+     OR p_action IS NULL
+     OR p_action !~ '^[a-z][a-z0-9_]{2,63}$' THEN
+    RAISE EXCEPTION 'invalid_lottery_rate_limit_request'
+      USING ERRCODE = '22023';
+  END IF;
+
+  SELECT *
+  INTO v_config
+  FROM public.summer_lottery_rate_limit_config
+  WHERE action = p_action;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'lottery_rate_limit_action_not_configured'
+      USING ERRCODE = '22023';
+  END IF;
+
+  v_window_started_at := date_bin(
+    make_interval(secs => v_config.window_seconds),
+    v_now,
+    TIMESTAMPTZ '2000-01-01 00:00:00+00'
+  );
+  v_window_ends_at := v_window_started_at
+    + make_interval(secs => v_config.window_seconds);
+
+  INSERT INTO public.summer_lottery_rate_limit_buckets (
+    identifier_hash,
+    action,
+    window_started_at,
+    request_count,
+    updated_at
+  ) VALUES (
+    p_identifier_hash,
+    p_action,
+    v_window_started_at,
+    1,
+    v_now
+  )
+  ON CONFLICT (identifier_hash, action, window_started_at)
+  DO UPDATE SET
+    request_count = public.summer_lottery_rate_limit_buckets.request_count + 1,
+    updated_at = EXCLUDED.updated_at
+  RETURNING request_count INTO v_request_count;
+
+  -- 每个窗口只保留短期匿名摘要；抽样清理避免每次请求扫描全表。
+  IF random() < 0.01 THEN
+    DELETE FROM public.summer_lottery_rate_limit_buckets
+    WHERE window_started_at < v_now - INTERVAL '48 hours';
+  END IF;
+
+  v_retry_after := GREATEST(
+    1,
+    CEIL(EXTRACT(EPOCH FROM (v_window_ends_at - v_now)))::INTEGER
+  );
+
+  RETURN jsonb_build_object(
+    'allowed', v_request_count <= v_config.max_attempts,
+    'remaining', GREATEST(0, v_config.max_attempts - v_request_count),
+    'retryAfter', CASE
+      WHEN v_request_count <= v_config.max_attempts THEN 0
+      ELSE v_retry_after
+    END,
+    'limit', v_config.max_attempts,
+    'windowSeconds', v_config.window_seconds
+  );
+END;
+$$;
+
+REVOKE ALL ON TABLE public.summer_lottery_rate_limit_config FROM PUBLIC;
+REVOKE ALL ON TABLE public.summer_lottery_rate_limit_config FROM anon;
+REVOKE ALL ON TABLE public.summer_lottery_rate_limit_config FROM authenticated;
+REVOKE ALL ON TABLE public.summer_lottery_rate_limit_config FROM service_role;
+REVOKE ALL ON TABLE public.summer_lottery_rate_limit_buckets FROM PUBLIC;
+REVOKE ALL ON TABLE public.summer_lottery_rate_limit_buckets FROM anon;
+REVOKE ALL ON TABLE public.summer_lottery_rate_limit_buckets FROM authenticated;
+REVOKE ALL ON TABLE public.summer_lottery_rate_limit_buckets FROM service_role;
+
+REVOKE ALL ON FUNCTION public.consume_summer_lottery_rate_limit(TEXT, TEXT)
+  FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.consume_summer_lottery_rate_limit(TEXT, TEXT)
+  FROM anon;
+REVOKE ALL ON FUNCTION public.consume_summer_lottery_rate_limit(TEXT, TEXT)
+  FROM authenticated;
+GRANT EXECUTE ON FUNCTION public.consume_summer_lottery_rate_limit(TEXT, TEXT)
+  TO service_role;
+
+COMMENT ON TABLE public.summer_lottery_rate_limit_buckets IS
+  '抽奖敏感入口的多实例共享固定窗口计数，仅保存服务端 HMAC 摘要，最长约 48 小时。';
+COMMENT ON FUNCTION public.consume_summer_lottery_rate_limit(TEXT, TEXT) IS
+  '原子消耗一个抽奖入口限流预算；只允许 service_role 调用。';
+
+COMMIT;
+-- <<< END MIGRATION: open-lottery/163_add_lottery_shared_rate_limits.sql
+
+-- >>> BEGIN MIGRATION: open-lottery/164_require_operator_audit_for_lottery_draw.sql
+BEGIN;
+
+CREATE TABLE IF NOT EXISTS public.summer_lottery_operation_audit (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  campaign_id TEXT NOT NULL,
+  actor_user_id UUID NOT NULL,
+  operation TEXT NOT NULL CHECK (operation IN ('prepare', 'draw')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_summer_lottery_operation_audit_campaign
+  ON public.summer_lottery_operation_audit (campaign_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_summer_lottery_operation_audit_actor
+  ON public.summer_lottery_operation_audit (actor_user_id, created_at DESC);
+
+ALTER TABLE public.summer_lottery_operation_audit ENABLE ROW LEVEL SECURITY;
+
+CREATE OR REPLACE FUNCTION public.prevent_summer_lottery_operation_audit_mutation()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+BEGIN
+  RAISE EXCEPTION 'summer_lottery_operation_audit_immutable'
+    USING ERRCODE = '55000';
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_summer_lottery_operation_audit_no_update_delete
+  ON public.summer_lottery_operation_audit;
+CREATE TRIGGER trg_summer_lottery_operation_audit_no_update_delete
+  BEFORE UPDATE OR DELETE ON public.summer_lottery_operation_audit
+  FOR EACH ROW EXECUTE FUNCTION public.prevent_summer_lottery_operation_audit_mutation();
+
+DROP TRIGGER IF EXISTS trg_summer_lottery_operation_audit_no_truncate
+  ON public.summer_lottery_operation_audit;
+CREATE TRIGGER trg_summer_lottery_operation_audit_no_truncate
+  BEFORE TRUNCATE ON public.summer_lottery_operation_audit
+  FOR EACH STATEMENT EXECUTE FUNCTION public.prevent_summer_lottery_operation_audit_mutation();
+
+CREATE OR REPLACE FUNCTION public.prepare_summer_lottery_as_operator(
+  p_campaign_id TEXT,
+  p_seed_commitment TEXT,
+  p_actor_user_id UUID
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+DECLARE
+  v_result JSONB;
+BEGIN
+  IF COALESCE(auth.role(), '') <> 'service_role' THEN
+    RAISE EXCEPTION 'service_role_required' USING ERRCODE = '42501';
+  END IF;
+  IF p_actor_user_id IS NULL THEN
+    RAISE EXCEPTION 'lottery_operator_actor_required' USING ERRCODE = '22023';
+  END IF;
+  PERFORM 1
+  FROM public.profiles
+  WHERE id = p_actor_user_id AND role = 'super_admin'
+  FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'lottery_operator_role_required' USING ERRCODE = '42501';
+  END IF;
+
+  v_result := public.prepare_summer_lottery(p_campaign_id, p_seed_commitment);
+
+  INSERT INTO public.summer_lottery_operation_audit (
+    campaign_id,
+    actor_user_id,
+    operation
+  ) VALUES (
+    p_campaign_id,
+    p_actor_user_id,
+    'prepare'
+  );
+
+  RETURN v_result;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.draw_summer_lottery_as_operator(
+  p_campaign_id TEXT,
+  p_seed TEXT,
+  p_beacon_round BIGINT,
+  p_beacon_randomness TEXT,
+  p_beacon_signature TEXT,
+  p_actor_user_id UUID
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+DECLARE
+  v_result JSONB;
+BEGIN
+  IF COALESCE(auth.role(), '') <> 'service_role' THEN
+    RAISE EXCEPTION 'service_role_required' USING ERRCODE = '42501';
+  END IF;
+  IF p_actor_user_id IS NULL THEN
+    RAISE EXCEPTION 'lottery_operator_actor_required' USING ERRCODE = '22023';
+  END IF;
+  PERFORM 1
+  FROM public.profiles
+  WHERE id = p_actor_user_id AND role = 'super_admin'
+  FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'lottery_operator_role_required' USING ERRCODE = '42501';
+  END IF;
+
+  v_result := public.draw_summer_lottery(
+    p_campaign_id,
+    p_seed,
+    p_beacon_round,
+    p_beacon_randomness,
+    p_beacon_signature
+  );
+
+  INSERT INTO public.summer_lottery_operation_audit (
+    campaign_id,
+    actor_user_id,
+    operation
+  ) VALUES (
+    p_campaign_id,
+    p_actor_user_id,
+    'draw'
+  );
+
+  RETURN v_result;
+END;
+$$;
+
+REVOKE ALL ON TABLE public.summer_lottery_operation_audit FROM PUBLIC;
+REVOKE ALL ON TABLE public.summer_lottery_operation_audit FROM anon;
+REVOKE ALL ON TABLE public.summer_lottery_operation_audit FROM authenticated;
+REVOKE ALL ON TABLE public.summer_lottery_operation_audit FROM service_role;
+
+REVOKE ALL ON FUNCTION public.prepare_summer_lottery(TEXT, TEXT)
+  FROM service_role;
+REVOKE ALL ON FUNCTION public.draw_summer_lottery(TEXT, TEXT, BIGINT, TEXT, TEXT)
+  FROM service_role;
+
+REVOKE ALL ON FUNCTION public.prepare_summer_lottery_as_operator(TEXT, TEXT, UUID)
+  FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.prepare_summer_lottery_as_operator(TEXT, TEXT, UUID)
+  FROM anon;
+REVOKE ALL ON FUNCTION public.prepare_summer_lottery_as_operator(TEXT, TEXT, UUID)
+  FROM authenticated;
+GRANT EXECUTE ON FUNCTION public.prepare_summer_lottery_as_operator(TEXT, TEXT, UUID)
+  TO service_role;
+
+REVOKE ALL ON FUNCTION public.draw_summer_lottery_as_operator(TEXT, TEXT, BIGINT, TEXT, TEXT, UUID)
+  FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.draw_summer_lottery_as_operator(TEXT, TEXT, BIGINT, TEXT, TEXT, UUID)
+  FROM anon;
+REVOKE ALL ON FUNCTION public.draw_summer_lottery_as_operator(TEXT, TEXT, BIGINT, TEXT, TEXT, UUID)
+  FROM authenticated;
+GRANT EXECUTE ON FUNCTION public.draw_summer_lottery_as_operator(TEXT, TEXT, BIGINT, TEXT, TEXT, UUID)
+  TO service_role;
+
+DELETE FROM public.summer_lottery_rate_limit_buckets
+WHERE action IN ('gateway_prepare', 'gateway_draw');
+DELETE FROM public.summer_lottery_rate_limit_config
+WHERE action IN ('gateway_prepare', 'gateway_draw');
+
+INSERT INTO public.summer_lottery_rate_limit_config (
+  action,
+  max_attempts,
+  window_seconds
+) VALUES
+  ('admin_prepare', 5, 60),
+  ('admin_draw', 5, 60)
+ON CONFLICT (action) DO UPDATE SET
+  max_attempts = EXCLUDED.max_attempts,
+  window_seconds = EXCLUDED.window_seconds;
+
+COMMENT ON TABLE public.summer_lottery_operation_audit IS
+  '主站短期管理员会话触发的抽奖准备与开奖追加式审计；不保存 seed。';
+COMMENT ON FUNCTION public.prepare_summer_lottery_as_operator(TEXT, TEXT, UUID) IS
+  '准备活动并在同一事务写入管理员操作审计。';
+COMMENT ON FUNCTION public.draw_summer_lottery_as_operator(TEXT, TEXT, BIGINT, TEXT, TEXT, UUID) IS
+  '执行幂等开奖并在同一事务写入管理员操作审计。';
+
+COMMIT;
+-- <<< END MIGRATION: open-lottery/164_require_operator_audit_for_lottery_draw.sql
+
+-- >>> BEGIN MIGRATION: open-lottery/165_add_lottery_contact_operator_capabilities.sql
+BEGIN;
+
+CREATE TABLE public.summer_lottery_operator_grants (
+  campaign_id TEXT NOT NULL REFERENCES public.summer_lottery_campaigns(id)
+    ON UPDATE CASCADE ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.profiles(id)
+    ON DELETE CASCADE,
+  capability TEXT NOT NULL CHECK (
+    capability IN ('contact_read', 'contact_purge')
+  ),
+  granted_by UUID NOT NULL,
+  granted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (campaign_id, user_id, capability)
+);
+
+CREATE INDEX idx_summer_lottery_operator_grants_user
+  ON public.summer_lottery_operator_grants (user_id, campaign_id);
+
+CREATE TABLE public.summer_lottery_operator_grant_audit (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  campaign_id TEXT NOT NULL,
+  target_user_id UUID NOT NULL,
+  actor_user_id UUID NOT NULL,
+  capability TEXT NOT NULL CHECK (
+    capability IN ('contact_read', 'contact_purge')
+  ),
+  operation TEXT NOT NULL CHECK (operation IN ('grant', 'revoke')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_summer_lottery_operator_grant_audit_campaign
+  ON public.summer_lottery_operator_grant_audit (campaign_id, created_at DESC);
+CREATE INDEX idx_summer_lottery_operator_grant_audit_target
+  ON public.summer_lottery_operator_grant_audit (target_user_id, created_at DESC);
+
+ALTER TABLE public.summer_lottery_operator_grants ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.summer_lottery_operator_grant_audit ENABLE ROW LEVEL SECURITY;
+
+CREATE OR REPLACE FUNCTION public.prevent_summer_lottery_operator_grant_audit_mutation()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+BEGIN
+  RAISE EXCEPTION 'summer_lottery_operator_grant_audit_immutable'
+    USING ERRCODE = '55000';
+END;
+$$;
+
+CREATE TRIGGER trg_summer_lottery_operator_grant_audit_no_update_delete
+BEFORE UPDATE OR DELETE ON public.summer_lottery_operator_grant_audit
+FOR EACH ROW
+EXECUTE FUNCTION public.prevent_summer_lottery_operator_grant_audit_mutation();
+
+CREATE TRIGGER trg_summer_lottery_operator_grant_audit_no_truncate
+BEFORE TRUNCATE ON public.summer_lottery_operator_grant_audit
+FOR EACH STATEMENT
+EXECUTE FUNCTION public.prevent_summer_lottery_operator_grant_audit_mutation();
+
+CREATE OR REPLACE FUNCTION public.has_summer_lottery_operator_capability(
+  p_campaign_id TEXT,
+  p_user_id UUID,
+  p_capability TEXT
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+BEGIN
+  IF COALESCE(auth.role(), '') <> 'service_role' THEN
+    RAISE EXCEPTION 'service_role_required' USING ERRCODE = '42501';
+  END IF;
+  IF NULLIF(btrim(COALESCE(p_campaign_id, '')), '') IS NULL
+     OR p_user_id IS NULL
+     OR p_capability NOT IN ('contact_read', 'contact_purge') THEN
+    RAISE EXCEPTION 'invalid_lottery_operator_capability_request'
+      USING ERRCODE = '22023';
+  END IF;
+
+  RETURN EXISTS (
+    SELECT 1
+    FROM public.summer_lottery_operator_grants AS operator_grant
+    JOIN public.profiles AS profile
+      ON profile.id = operator_grant.user_id
+    WHERE operator_grant.campaign_id = p_campaign_id
+      AND operator_grant.user_id = p_user_id
+      AND operator_grant.capability = p_capability
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.require_summer_lottery_operator_capability(
+  p_campaign_id TEXT,
+  p_user_id UUID,
+  p_capability TEXT
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+BEGIN
+  IF COALESCE(auth.role(), '') <> 'service_role' THEN
+    RAISE EXCEPTION 'service_role_required' USING ERRCODE = '42501';
+  END IF;
+  IF NULLIF(btrim(COALESCE(p_campaign_id, '')), '') IS NULL
+     OR p_user_id IS NULL
+     OR p_capability NOT IN ('contact_read', 'contact_purge') THEN
+    RAISE EXCEPTION 'invalid_lottery_operator_capability_request'
+      USING ERRCODE = '22023';
+  END IF;
+
+  PERFORM 1
+  FROM public.summer_lottery_operator_grants AS operator_grant
+  JOIN public.profiles AS profile
+    ON profile.id = operator_grant.user_id
+  WHERE operator_grant.campaign_id = p_campaign_id
+    AND operator_grant.user_id = p_user_id
+    AND operator_grant.capability = p_capability
+  FOR SHARE OF operator_grant, profile;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'lottery_operator_capability_required'
+      USING ERRCODE = '42501';
+  END IF;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.set_summer_lottery_operator_capability(
+  p_campaign_id TEXT,
+  p_target_user_id UUID,
+  p_capability TEXT,
+  p_enabled BOOLEAN,
+  p_actor_user_id UUID
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+DECLARE
+  v_changed BOOLEAN := FALSE;
+BEGIN
+  IF COALESCE(auth.role(), '') <> 'service_role' THEN
+    RAISE EXCEPTION 'service_role_required' USING ERRCODE = '42501';
+  END IF;
+  IF NULLIF(btrim(COALESCE(p_campaign_id, '')), '') IS NULL
+     OR p_target_user_id IS NULL
+     OR p_actor_user_id IS NULL
+     OR p_enabled IS NULL
+     OR p_capability NOT IN ('contact_read', 'contact_purge') THEN
+    RAISE EXCEPTION 'invalid_lottery_operator_grant_request'
+      USING ERRCODE = '22023';
+  END IF;
+
+  PERFORM 1
+  FROM public.profiles
+  WHERE id = p_actor_user_id AND role = 'super_admin'
+  FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'lottery_operator_grant_admin_required'
+      USING ERRCODE = '42501';
+  END IF;
+
+  PERFORM 1
+  FROM public.profiles
+  WHERE id = p_target_user_id
+  FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'lottery_operator_target_not_found'
+      USING ERRCODE = 'P0002';
+  END IF;
+
+  PERFORM 1
+  FROM public.summer_lottery_campaigns
+  WHERE id = p_campaign_id
+  FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'campaign_not_found' USING ERRCODE = 'P0002';
+  END IF;
+
+  IF p_enabled THEN
+    INSERT INTO public.summer_lottery_operator_grants (
+      campaign_id,
+      user_id,
+      capability,
+      granted_by
+    ) VALUES (
+      p_campaign_id,
+      p_target_user_id,
+      p_capability,
+      p_actor_user_id
+    )
+    ON CONFLICT (campaign_id, user_id, capability) DO NOTHING;
+    v_changed := FOUND;
+  ELSE
+    DELETE FROM public.summer_lottery_operator_grants
+    WHERE campaign_id = p_campaign_id
+      AND user_id = p_target_user_id
+      AND capability = p_capability;
+    v_changed := FOUND;
+  END IF;
+
+  IF v_changed THEN
+    INSERT INTO public.summer_lottery_operator_grant_audit (
+      campaign_id,
+      target_user_id,
+      actor_user_id,
+      capability,
+      operation
+    ) VALUES (
+      p_campaign_id,
+      p_target_user_id,
+      p_actor_user_id,
+      p_capability,
+      CASE WHEN p_enabled THEN 'grant' ELSE 'revoke' END
+    );
+  END IF;
+
+  RETURN jsonb_build_object(
+    'campaignId', p_campaign_id,
+    'targetUserId', p_target_user_id,
+    'capability', p_capability,
+    'enabled', p_enabled,
+    'changed', v_changed
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.list_summer_lottery_operator_grants(
+  p_campaign_id TEXT,
+  p_actor_user_id UUID
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+DECLARE
+  v_result JSONB;
+BEGIN
+  IF COALESCE(auth.role(), '') <> 'service_role' THEN
+    RAISE EXCEPTION 'service_role_required' USING ERRCODE = '42501';
+  END IF;
+  IF NULLIF(btrim(COALESCE(p_campaign_id, '')), '') IS NULL
+     OR p_actor_user_id IS NULL THEN
+    RAISE EXCEPTION 'invalid_lottery_operator_grant_request'
+      USING ERRCODE = '22023';
+  END IF;
+
+  PERFORM 1
+  FROM public.profiles
+  WHERE id = p_actor_user_id AND role = 'super_admin'
+  FOR SHARE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'lottery_operator_grant_admin_required'
+      USING ERRCODE = '42501';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM public.summer_lottery_campaigns
+    WHERE id = p_campaign_id
+  ) THEN
+    RAISE EXCEPTION 'campaign_not_found' USING ERRCODE = 'P0002';
+  END IF;
+
+  SELECT jsonb_build_object(
+    'campaignId', p_campaign_id,
+    'grants', COALESCE(jsonb_agg(jsonb_build_object(
+      'userId', operator_grant.user_id,
+      'username', profile.username,
+      'capability', operator_grant.capability,
+      'grantedBy', operator_grant.granted_by,
+      'grantedAt', operator_grant.granted_at
+    ) ORDER BY profile.username, operator_grant.user_id, operator_grant.capability), '[]'::JSONB)
+  )
+  INTO v_result
+  FROM public.summer_lottery_operator_grants AS operator_grant
+  JOIN public.profiles AS profile
+    ON profile.id = operator_grant.user_id
+  WHERE operator_grant.campaign_id = p_campaign_id;
+
+  RETURN v_result;
+END;
+$$;
+
+ALTER FUNCTION public.list_summer_lottery_contact_targets(TEXT)
+  RENAME TO list_summer_lottery_contact_targets_internal;
+ALTER FUNCTION public.read_summer_lottery_contact(UUID, UUID, TEXT)
+  RENAME TO read_summer_lottery_contact_internal;
+ALTER FUNCTION public.purge_summer_lottery_contact(UUID, UUID, TEXT)
+  RENAME TO purge_summer_lottery_contact_internal;
+
+CREATE OR REPLACE FUNCTION public.list_summer_lottery_contact_targets(
+  p_campaign_id TEXT,
+  p_actor_user_id UUID
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+BEGIN
+  IF COALESCE(auth.role(), '') <> 'service_role' THEN
+    RAISE EXCEPTION 'service_role_required' USING ERRCODE = '42501';
+  END IF;
+
+  PERFORM public.require_summer_lottery_operator_capability(
+    p_campaign_id,
+    p_actor_user_id,
+    'contact_read'
+  );
+
+  RETURN public.list_summer_lottery_contact_targets_internal(p_campaign_id);
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.read_summer_lottery_contact(
+  p_entry_id UUID,
+  p_actor_user_id UUID,
+  p_reason TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+DECLARE
+  v_campaign_id TEXT;
+BEGIN
+  IF COALESCE(auth.role(), '') <> 'service_role' THEN
+    RAISE EXCEPTION 'service_role_required' USING ERRCODE = '42501';
+  END IF;
+  IF p_entry_id IS NULL OR p_actor_user_id IS NULL THEN
+    RAISE EXCEPTION 'invalid_contact_access_request' USING ERRCODE = '22023';
+  END IF;
+
+  SELECT campaign_id
+  INTO v_campaign_id
+  FROM public.summer_lottery_entries
+  WHERE id = p_entry_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'contact_entry_not_available' USING ERRCODE = 'P0002';
+  END IF;
+
+  PERFORM public.require_summer_lottery_operator_capability(
+    v_campaign_id,
+    p_actor_user_id,
+    'contact_read'
+  );
+
+  RETURN public.read_summer_lottery_contact_internal(
+    p_entry_id,
+    p_actor_user_id,
+    p_reason
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.purge_summer_lottery_contact(
+  p_entry_id UUID,
+  p_actor_user_id UUID,
+  p_reason TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog
+AS $$
+DECLARE
+  v_campaign_id TEXT;
+BEGIN
+  IF COALESCE(auth.role(), '') <> 'service_role' THEN
+    RAISE EXCEPTION 'service_role_required' USING ERRCODE = '42501';
+  END IF;
+  IF p_entry_id IS NULL OR p_actor_user_id IS NULL THEN
+    RAISE EXCEPTION 'invalid_contact_purge_request' USING ERRCODE = '22023';
+  END IF;
+
+  SELECT campaign_id
+  INTO v_campaign_id
+  FROM public.summer_lottery_entries
+  WHERE id = p_entry_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'contact_entry_not_available' USING ERRCODE = 'P0002';
+  END IF;
+
+  PERFORM public.require_summer_lottery_operator_capability(
+    v_campaign_id,
+    p_actor_user_id,
+    'contact_purge'
+  );
+
+  RETURN public.purge_summer_lottery_contact_internal(
+    p_entry_id,
+    p_actor_user_id,
+    p_reason
+  );
+END;
+$$;
+
+REVOKE ALL ON TABLE public.summer_lottery_operator_grants
+  FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON TABLE public.summer_lottery_operator_grant_audit
+  FROM PUBLIC, anon, authenticated, service_role;
+
+REVOKE ALL ON FUNCTION public.has_summer_lottery_operator_capability(TEXT, UUID, TEXT)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.has_summer_lottery_operator_capability(TEXT, UUID, TEXT)
+  TO service_role;
+
+REVOKE ALL ON FUNCTION public.require_summer_lottery_operator_capability(TEXT, UUID, TEXT)
+  FROM PUBLIC, anon, authenticated, service_role;
+
+REVOKE ALL ON FUNCTION public.set_summer_lottery_operator_capability(TEXT, UUID, TEXT, BOOLEAN, UUID)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.set_summer_lottery_operator_capability(TEXT, UUID, TEXT, BOOLEAN, UUID)
+  TO service_role;
+
+REVOKE ALL ON FUNCTION public.list_summer_lottery_operator_grants(TEXT, UUID)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.list_summer_lottery_operator_grants(TEXT, UUID)
+  TO service_role;
+
+REVOKE ALL ON FUNCTION public.list_summer_lottery_contact_targets_internal(TEXT)
+  FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.read_summer_lottery_contact_internal(UUID, UUID, TEXT)
+  FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.purge_summer_lottery_contact_internal(UUID, UUID, TEXT)
+  FROM PUBLIC, anon, authenticated, service_role;
+
+REVOKE ALL ON FUNCTION public.list_summer_lottery_contact_targets(TEXT, UUID)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.list_summer_lottery_contact_targets(TEXT, UUID)
+  TO service_role;
+
+REVOKE ALL ON FUNCTION public.read_summer_lottery_contact(UUID, UUID, TEXT)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.read_summer_lottery_contact(UUID, UUID, TEXT)
+  TO service_role;
+
+REVOKE ALL ON FUNCTION public.purge_summer_lottery_contact(UUID, UUID, TEXT)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.purge_summer_lottery_contact(UUID, UUID, TEXT)
+  TO service_role;
+
+COMMENT ON TABLE public.summer_lottery_operator_grants IS
+  '按活动授予的兑奖最小权限；不从 profiles.role 自动继承。';
+COMMENT ON TABLE public.summer_lottery_operator_grant_audit IS
+  '兑奖权限授予与撤销的追加式审计。';
+COMMENT ON FUNCTION public.set_summer_lottery_operator_capability(TEXT, UUID, TEXT, BOOLEAN, UUID) IS
+  '由当前超级管理员 actor 原子授予或撤销兑奖最小权限并写入审计。';
+
+COMMIT;
+-- <<< END MIGRATION: open-lottery/165_add_lottery_contact_operator_capabilities.sql
+
 -- >>> BEGIN MIGRATION: active/190_add_lottery_draw_revisions.sql
 BEGIN;
 
@@ -38971,6 +40905,522 @@ NOTIFY pgrst, 'reload schema';
 COMMIT;
 -- <<< END MIGRATION: active/2026101403_bound_statistics_pity_interval_work.sql
 
+-- >>> BEGIN MIGRATION: active/2026101404_official_import_integrity_and_statistics_scope.sql
+BEGIN;
+
+-- A non-inlined parameterized query avoids joining all rows outside the
+-- security-barrier view. Preserve old null-safe tracker semantics explicitly.
+CREATE OR REPLACE FUNCTION public.statistics_account_pool_dependencies(
+  p_user_id UUID, p_game_uid TEXT, p_server_scope TEXT,
+  p_legacy_game BOOLEAN DEFAULT false, p_legacy_server BOOLEAN DEFAULT false
+) RETURNS TABLE(pool_id TEXT)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,public AS $$
+BEGIN
+  IF p_user_id IS NULL THEN
+    RETURN QUERY SELECT DISTINCT h.pool_id FROM public.statistics_history h
+      WHERE h.user_id IS NULL
+        AND (CASE WHEN p_legacy_game THEN COALESCE(NULLIF(btrim(h.game_uid::text),''),'legacy')
+          ELSE btrim(h.game_uid::text) END)=p_game_uid
+        AND (CASE WHEN p_legacy_server THEN COALESCE(h.server_scope,'legacy')
+          ELSE h.server_scope END) IS NOT DISTINCT FROM p_server_scope;
+  ELSE
+    RETURN QUERY SELECT DISTINCT h.pool_id FROM public.statistics_history h
+      WHERE h.user_id=p_user_id
+        AND (CASE WHEN p_legacy_game THEN COALESCE(NULLIF(btrim(h.game_uid::text),''),'legacy')
+          ELSE btrim(h.game_uid::text) END)=p_game_uid
+        AND (CASE WHEN p_legacy_server THEN COALESCE(h.server_scope,'legacy')
+          ELSE h.server_scope END) IS NOT DISTINCT FROM p_server_scope;
+  END IF;
+END $$;
+REVOKE ALL ON FUNCTION public.statistics_account_pool_dependencies(UUID,TEXT,TEXT,BOOLEAN,BOOLEAN)
+  FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.statistics_account_pool_dependencies(UUID,TEXT,TEXT,BOOLEAN,BOOLEAN) TO service_role;
+
+-- Retain existing delta, exclusion, and activity rules. Fail if the source
+-- contract changed, rather than silently leave an unoptimized dependency join.
+DO $$
+DECLARE definition TEXT; original TEXT; replacement TEXT;
+BEGIN
+  definition := replace(pg_get_functiondef('public.track_statistics_history()'::regprocedure),chr(13),'');
+  original := 'SELECT h.pool_id FROM public.statistics_history h JOIN accounts a
+        ON h.user_id IS NOT DISTINCT FROM a.user_id
+        AND btrim(h.game_uid::text)=a.game_uid
+        AND h.server_scope IS NOT DISTINCT FROM a.server_scope';
+  replacement := 'SELECT h.pool_id FROM accounts a CROSS JOIN LATERAL
+        public.statistics_account_pool_dependencies(a.user_id,a.game_uid,a.server_scope) h';
+  IF position(original IN definition)=0 THEN RAISE EXCEPTION 'statistics_tracker_dependency_definition_changed'; END IF;
+  EXECUTE replace(definition,original,replacement);
+
+  definition := replace(pg_get_functiondef('public.invalidate_account_statistics_exclusions()'::regprocedure),chr(13),'');
+  original := $source$SELECT h.pool_id FROM public.statistics_history h JOIN accounts a ON h.user_id=a.user_id
+      AND COALESCE(NULLIF(btrim(h.game_uid),''),'legacy')=a.game_uid AND COALESCE(h.server_scope,'legacy')=a.server_scope$source$;
+  replacement := 'SELECT h.pool_id FROM accounts a CROSS JOIN LATERAL
+      public.statistics_account_pool_dependencies(a.user_id,a.game_uid,a.server_scope,true,true) h';
+  IF position(original IN definition)=0 THEN RAISE EXCEPTION 'statistics_exclusion_dependency_definition_changed'; END IF;
+  EXECUTE replace(definition,original,replacement);
+
+  definition := replace(pg_get_functiondef('public.invalidate_statistics_gap_updates()'::regprocedure),chr(13),'');
+  original := $source$SELECT h.pool_id FROM public.statistics_history h JOIN changed c
+      ON h.user_id=c.user_id AND COALESCE(NULLIF(btrim(h.game_uid),''),'legacy')=c.game_uid AND h.server_scope=c.server_scope$source$;
+  replacement := 'SELECT h.pool_id FROM changed c CROSS JOIN LATERAL
+      public.statistics_account_pool_dependencies(c.user_id,c.game_uid,c.server_scope,true,false) h';
+  IF position(original IN definition)=0 THEN RAISE EXCEPTION 'statistics_gap_dependency_definition_changed'; END IF;
+  EXECUTE replace(definition,original,replacement);
+END $$;
+
+DO $$
+DECLARE definition TEXT; marker TEXT;
+BEGIN
+  definition := pg_get_functiondef('public.commit_official_import_records(uuid,uuid,jsonb,jsonb)'::regprocedure);
+  marker := 'IF v_task.status <> ''confirming'' THEN';
+  IF position(marker IN definition)=0 THEN RAISE EXCEPTION 'official_import_commit_definition_changed'; END IF;
+  definition := replace(definition,marker,$guard$
+  SELECT count(*) INTO v_expected_count FROM public.official_import_staged_records
+    WHERE task_id=p_task_id AND selected_action='keep';
+  IF jsonb_array_length(v_history)<>v_expected_count THEN
+    RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='official_import_incomplete_staged_payload';
+  END IF;
+  IF COALESCE((v_task.summary->>'stagedRecordCount')::integer,
+      (v_task.summary->>'newRecords')::integer) IS DISTINCT FROM
+      (SELECT count(*)::integer FROM public.official_import_staged_records WHERE task_id=p_task_id) THEN
+    RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='official_import_incomplete_staging';
+  END IF;
+  -- Set equality also rejects a repeated prefix that happens to have the right
+  -- length. Use a set operation, not a per-record quadratic JSON scan.
+  IF EXISTS (
+    SELECT s.normalized_record->'history'->>'game_uid',s.normalized_record->'history'->>'pool_id',
+      s.normalized_record->'history'->>'seq_id',
+      COALESCE(NULLIF(btrim(s.normalized_record->'history'->>'server_id'),''),'legacy')
+    FROM public.official_import_staged_records s WHERE s.task_id=p_task_id AND s.selected_action='keep'
+    EXCEPT
+    SELECT entry->>'game_uid',entry->>'pool_id',entry->>'seq_id',
+      COALESCE(NULLIF(btrim(entry->>'server_id'),''),'legacy') FROM jsonb_array_elements(v_history) entry
+  ) THEN RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='official_import_staged_identity_mismatch'; END IF;
+  IF v_task.status <> 'confirming' THEN$guard$);
+  EXECUTE definition;
+END $$;
+
+COMMENT ON FUNCTION public.statistics_account_pool_dependencies(UUID,TEXT,TEXT,BOOLEAN,BOOLEAN) IS
+  'Service-only account dependency lookup; preserves manual exclusions and legacy null semantics within the security barrier.';
+NOTIFY pgrst,'reload schema';
+COMMIT;
+-- <<< END MIGRATION: active/2026101404_official_import_integrity_and_statistics_scope.sql
+
+-- >>> BEGIN MIGRATION: active/2026101405_durable_backend_import_jobs.sql
+BEGIN;
+CREATE TABLE public.backend_import_jobs (
+  id TEXT PRIMARY KEY,
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  source TEXT NOT NULL CHECK(source IN ('cn','intl')),
+  import_mode TEXT NOT NULL CHECK(import_mode IN ('full','incremental')),
+  account_index INTEGER NOT NULL CHECK(account_index>=0),
+  game_uid TEXT, server_scope TEXT,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','processing','completed','failed','cancelled')),
+  phase TEXT NOT NULL DEFAULT 'waiting',
+  progress INTEGER NOT NULL DEFAULT 0 CHECK(progress BETWEEN 0 AND 100),
+  message TEXT NOT NULL DEFAULT '等待处理...',
+  encrypted_request TEXT,
+  staged_task_id UUID REFERENCES public.official_import_tasks(id) ON DELETE SET NULL,
+  result JSONB, error JSONB,
+  lease_id UUID, lease_until TIMESTAMPTZ,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+  deadline_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()+interval '30 minutes'
+);
+CREATE UNIQUE INDEX backend_import_jobs_active_account ON public.backend_import_jobs(user_id,source,account_index)
+  WHERE status IN ('pending','processing');
+CREATE INDEX backend_import_jobs_claim ON public.backend_import_jobs(source,created_at)
+  WHERE status IN ('pending','processing');
+CREATE UNIQUE INDEX backend_import_jobs_running_scope ON public.backend_import_jobs(user_id,source,game_uid,server_scope)
+  WHERE status='processing' AND game_uid IS NOT NULL;
+ALTER TABLE public.backend_import_jobs ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.backend_import_jobs FROM PUBLIC,anon,authenticated;
+GRANT SELECT ON public.backend_import_jobs TO service_role;
+ALTER TABLE public.official_import_tasks ADD COLUMN backend_job_id TEXT UNIQUE
+  REFERENCES public.backend_import_jobs(id) ON DELETE SET NULL;
+
+CREATE FUNCTION public.enqueue_backend_import_job(p_id TEXT,p_user_id UUID,p_source TEXT,
+  p_import_mode TEXT,p_account_index INTEGER,p_encrypted_request TEXT) RETURNS JSONB
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
+DECLARE job public.backend_import_jobs;
+BEGIN
+  IF p_user_id IS NULL OR p_source IS NULL OR p_import_mode IS NULL OR p_id IS NULL
+    OR p_source NOT IN ('cn','intl') OR p_import_mode NOT IN ('full','incremental')
+    OR p_account_index<0 OR p_account_index IS NULL OR length(p_encrypted_request)>16384
+    OR NULLIF(p_encrypted_request,'') IS NULL OR p_id !~ '^import_[a-zA-Z0-9_]+$' THEN
+    RAISE EXCEPTION 'invalid_backend_import_request';
+  END IF;
+  IF NOT public.is_account_credential_allowed(p_user_id) THEN RAISE EXCEPTION 'temporary_password_expired'; END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended('backend-import:'||p_source,0));
+  SELECT * INTO job FROM public.backend_import_jobs WHERE user_id=p_user_id AND source=p_source
+    AND account_index=p_account_index AND status IN ('pending','processing');
+  IF FOUND THEN RETURN jsonb_build_object('id',job.id,'importMode',job.import_mode,'reused',true); END IF;
+  IF (SELECT count(*) FROM public.backend_import_jobs WHERE source=p_source AND status IN ('pending','processing'))>=32 THEN
+    RAISE EXCEPTION USING ERRCODE='53300',MESSAGE='backend_import_queue_full';
+  END IF;
+  INSERT INTO public.backend_import_jobs(id,user_id,source,import_mode,account_index,encrypted_request)
+    VALUES(p_id,p_user_id,p_source,p_import_mode,p_account_index,p_encrypted_request);
+  RETURN jsonb_build_object('id',p_id,'importMode',p_import_mode,'reused',false);
+END $$;
+
+CREATE FUNCTION public.claim_backend_import_job(p_source TEXT,p_lease UUID,p_concurrency INTEGER DEFAULT 2) RETURNS JSONB
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
+DECLARE job public.backend_import_jobs; candidate_source TEXT; receipt JSONB;
+BEGIN
+  IF p_lease IS NULL OR p_concurrency IS NULL OR p_source IS NULL
+    OR p_concurrency NOT BETWEEN 1 AND 4 OR p_source NOT IN ('cn','intl','all') THEN
+    RAISE EXCEPTION 'invalid_backend_import_claim'; END IF;
+  -- Completion receipts contain no credentials. Bound retention and purge
+  -- expired encrypted input as part of normal worker polling.
+  -- Do not wait on a transaction that already passed its commit fence. Lock
+  -- first, then read the receipt in a fresh statement snapshot under that lock.
+  FOR job IN SELECT * FROM public.backend_import_jobs WHERE status IN ('pending','processing')
+    AND deadline_at<clock_timestamp() AND (lease_until IS NULL OR lease_until<clock_timestamp())
+    ORDER BY id FOR UPDATE SKIP LOCKED LOOP
+    SELECT COALESCE(summary,'{}')||COALESCE(summary->'commitResult','{}') INTO receipt
+      FROM public.official_import_tasks WHERE backend_job_id=job.id AND status='committed';
+    UPDATE public.backend_import_jobs SET
+      status=CASE WHEN FOUND THEN 'completed' ELSE 'failed' END,
+      phase=CASE WHEN FOUND THEN 'completed' ELSE 'expired' END,
+      progress=CASE WHEN FOUND THEN 100 ELSE progress END,
+      message=CASE WHEN FOUND THEN '导入完成' ELSE '任务已过期，请重新导入。' END,
+      result=receipt,error=CASE WHEN FOUND THEN NULL ELSE '{"code":"IMPORT_DEADLINE_EXCEEDED"}'::jsonb END,
+      encrypted_request=NULL,lease_id=NULL,lease_until=NULL,updated_at=clock_timestamp() WHERE id=job.id;
+  END LOOP;
+  DELETE FROM public.backend_import_jobs WHERE status IN ('completed','failed','cancelled')
+    AND updated_at<clock_timestamp()-interval '7 days';
+  FOREACH candidate_source IN ARRAY CASE WHEN p_source='all' THEN ARRAY['cn','intl'] ELSE ARRAY[p_source] END LOOP
+    PERFORM pg_advisory_xact_lock(hashtextextended('backend-import:'||candidate_source,0));
+    IF (SELECT count(*) FROM public.backend_import_jobs WHERE source=candidate_source AND status='processing'
+      AND lease_until>clock_timestamp())>=p_concurrency THEN CONTINUE; END IF;
+    SELECT * INTO job FROM public.backend_import_jobs WHERE source=candidate_source
+      AND status IN ('pending','processing') AND deadline_at>clock_timestamp()
+      AND (lease_until IS NULL OR lease_until<clock_timestamp()) ORDER BY created_at
+      FOR UPDATE SKIP LOCKED LIMIT 1;
+    IF NOT FOUND THEN CONTINUE; END IF;
+    UPDATE public.backend_import_jobs SET status='processing',lease_id=p_lease,
+      lease_until=clock_timestamp()+interval '90 seconds',attempts=attempts+1,updated_at=clock_timestamp()
+      WHERE id=job.id RETURNING * INTO job;
+    -- A previous worker may have crashed after persisting staging or after
+    -- atomic commit. Restore only under this job lock, never from the browser.
+    IF job.staged_task_id IS NULL THEN
+      SELECT id INTO job.staged_task_id FROM public.official_import_tasks WHERE backend_job_id=job.id;
+      UPDATE public.backend_import_jobs SET staged_task_id=job.staged_task_id WHERE id=job.id;
+    END IF;
+    IF job.staged_task_id IS NOT NULL THEN
+      UPDATE public.official_import_tasks SET status='awaiting_confirmation',updated_at=clock_timestamp()
+        WHERE id=job.staged_task_id AND status='confirming';
+    END IF;
+    RETURN to_jsonb(job);
+  END LOOP;
+  RETURN NULL;
+END $$;
+
+CREATE FUNCTION public.update_backend_import_job(p_id TEXT,p_lease UUID,p_patch JSONB DEFAULT '{}') RETURNS BOOLEAN
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
+DECLARE job public.backend_import_jobs;
+BEGIN
+  SELECT * INTO job FROM public.backend_import_jobs WHERE id=p_id FOR UPDATE;
+  IF NOT FOUND OR p_lease IS NULL OR job.status<>'processing' OR job.lease_id IS DISTINCT FROM p_lease
+    OR job.lease_until IS NULL OR job.lease_until<=clock_timestamp() THEN RETURN false; END IF;
+  IF p_patch IS NULL OR jsonb_typeof(p_patch)<>'object' THEN RAISE EXCEPTION 'invalid_import_job_patch'; END IF;
+  IF p_patch ? 'status' AND (p_patch->>'status' IS NULL OR p_patch->>'status' NOT IN ('completed','failed')) THEN
+    RAISE EXCEPTION 'invalid_import_job_transition'; END IF;
+  -- A deadline can stop ordinary progress and heartbeat updates while still
+  -- allowing the lease owner to persist the reconciled terminal outcome.
+  IF job.deadline_at<=clock_timestamp() AND NOT (p_patch ? 'status') THEN RETURN false; END IF;
+  IF p_patch ? 'stagedTaskId' AND NOT EXISTS(SELECT 1 FROM public.official_import_tasks
+    WHERE id=(p_patch->>'stagedTaskId')::uuid AND backend_job_id=p_id AND user_id=job.user_id) THEN
+    RAISE EXCEPTION 'invalid_import_staging_link'; END IF;
+  UPDATE public.backend_import_jobs SET
+    status=COALESCE(p_patch->>'status',status),phase=COALESCE(p_patch->>'phase',phase),
+    progress=COALESCE((p_patch->>'progress')::integer,progress),message=COALESCE(p_patch->>'message',message),
+    staged_task_id=COALESCE((p_patch->>'stagedTaskId')::uuid,staged_task_id),
+    result=COALESCE(p_patch->'result',result),error=COALESCE(p_patch->'error',error),
+    encrypted_request=CASE WHEN p_patch ? 'status' THEN NULL ELSE encrypted_request END,
+    lease_until=CASE WHEN p_patch ? 'status' THEN NULL ELSE clock_timestamp()+interval '90 seconds' END,
+    lease_id=CASE WHEN p_patch ? 'status' THEN NULL ELSE lease_id END,updated_at=clock_timestamp()
+    WHERE id=p_id;
+  RETURN true;
+END $$;
+
+CREATE FUNCTION public.bind_backend_import_account(p_id TEXT,p_lease UUID,p_game_uid TEXT,p_server_scope TEXT) RETURNS BOOLEAN
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
+BEGIN
+  IF NULLIF(btrim(p_game_uid),'') IS NULL THEN RAISE EXCEPTION 'invalid_import_account'; END IF;
+  UPDATE public.backend_import_jobs SET game_uid=btrim(p_game_uid),
+    server_scope=COALESCE(NULLIF(btrim(p_server_scope),''),'legacy') WHERE id=p_id
+    AND lease_id=p_lease AND status='processing' AND lease_until>clock_timestamp()
+    AND deadline_at>clock_timestamp();
+  RETURN FOUND;
+END $$;
+
+-- Staging uses the same job-before-task lock order as claim and commit. A
+-- delayed former worker cannot append, finalize, reset or delete new work.
+CREATE FUNCTION public.mutate_backend_import_staging(p_id TEXT,p_lease UUID,p_task_id UUID,
+  p_operation TEXT,p_payload JSONB DEFAULT '{}') RETURNS JSONB
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
+DECLARE job public.backend_import_jobs; task public.official_import_tasks; total INTEGER; first_ordinal INTEGER; last_ordinal INTEGER;
+BEGIN
+  SELECT * INTO job FROM public.backend_import_jobs WHERE id=p_id FOR UPDATE;
+  IF NOT FOUND OR p_lease IS NULL OR job.status<>'processing' OR job.lease_id IS DISTINCT FROM p_lease
+    OR job.lease_until IS NULL OR job.lease_until<=clock_timestamp() OR job.deadline_at<=clock_timestamp() THEN
+    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='import_job_lease_lost'; END IF;
+  IF p_operation='create' THEN
+    INSERT INTO public.official_import_tasks(user_id,source,import_mode,game_uid,server_id,region,status,
+      access_key_hash,summary,issues,expires_at,backend_job_id)
+    VALUES(job.user_id,job.source,job.import_mode,p_payload->>'game_uid',p_payload->>'server_id',p_payload->>'region',
+      'processing',p_payload->>'access_key_hash',p_payload->'summary',p_payload->'issues',
+      LEAST((p_payload->>'expires_at')::timestamptz,job.deadline_at),p_id) RETURNING * INTO task;
+    UPDATE public.backend_import_jobs SET staged_task_id=task.id WHERE id=p_id;
+    RETURN to_jsonb(task);
+  END IF;
+  SELECT * INTO task FROM public.official_import_tasks WHERE id=p_task_id AND backend_job_id=p_id
+    AND user_id=job.user_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'invalid_import_job_task'; END IF;
+  CASE p_operation
+    WHEN 'append' THEN
+      IF task.status<>'processing' OR jsonb_typeof(p_payload) IS DISTINCT FROM 'array'
+        OR jsonb_array_length(p_payload)>500 THEN RAISE EXCEPTION 'invalid_import_staging_batch'; END IF;
+      INSERT INTO public.official_import_staged_records(task_id,ordinal,pool_id,item_id,item_name,item_type,
+        quality,timestamp,seq_id,normalized_record,raw_min,issues,selected_action)
+      SELECT task.id,r.ordinal,r.pool_id,r.item_id,r.item_name,r.item_type,r.quality,r.timestamp,r.seq_id,
+        r.normalized_record,r.raw_min,r.issues,r.selected_action
+      FROM jsonb_populate_recordset(NULL::public.official_import_staged_records,p_payload) r;
+    WHEN 'ready' THEN
+      SELECT count(*),min(ordinal),max(ordinal) INTO total,first_ordinal,last_ordinal
+        FROM public.official_import_staged_records WHERE task_id=task.id;
+      IF task.status<>'processing' OR total IS DISTINCT FROM (task.summary->>'stagedRecordCount')::integer
+        OR (total>0 AND (first_ordinal<>0 OR last_ordinal<>total-1)) THEN RAISE EXCEPTION 'official_import_incomplete_staging'; END IF;
+      UPDATE public.official_import_tasks SET status='awaiting_confirmation',updated_at=clock_timestamp()
+        WHERE id=task.id RETURNING * INTO task;
+    WHEN 'discard' THEN
+      IF task.status<>'processing' THEN RAISE EXCEPTION 'import_staging_already_ready'; END IF;
+      DELETE FROM public.official_import_tasks WHERE id=task.id;
+      RETURN 'true'::jsonb;
+    WHEN 'confirm' THEN
+      IF task.status<>'awaiting_confirmation' THEN RETURN NULL; END IF;
+      UPDATE public.official_import_staged_records s SET selected_action=d.action
+        FROM jsonb_to_recordset(COALESCE(p_payload->'decisions','[]')) d(ordinal INTEGER,action TEXT)
+        WHERE s.task_id=task.id AND s.ordinal=d.ordinal;
+      UPDATE public.official_import_tasks SET status='confirming',confirmed_at=clock_timestamp(),updated_at=clock_timestamp()
+        WHERE id=task.id RETURNING * INTO task;
+    WHEN 'receipt' THEN
+      IF task.status<>'committed' THEN RAISE EXCEPTION 'import_staging_not_committed'; END IF;
+      UPDATE public.official_import_tasks SET summary=summary||jsonb_build_object('commitResult',p_payload),
+        updated_at=clock_timestamp() WHERE id=task.id RETURNING * INTO task;
+    WHEN 'recover' THEN
+      IF task.status='confirming' THEN
+        UPDATE public.official_import_tasks SET status='awaiting_confirmation',updated_at=clock_timestamp()
+          WHERE id=task.id RETURNING * INTO task;
+      END IF;
+    ELSE RAISE EXCEPTION 'invalid_import_staging_operation';
+  END CASE;
+  RETURN to_jsonb(task);
+END $$;
+
+CREATE FUNCTION public.cancel_backend_import_job(p_id TEXT,p_user_id UUID) RETURNS BOOLEAN
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
+DECLARE job public.backend_import_jobs;
+BEGIN
+  SELECT * INTO job FROM public.backend_import_jobs WHERE id=p_id AND user_id=p_user_id FOR UPDATE;
+  IF NOT FOUND THEN RETURN false; END IF;
+  IF job.status IN ('completed','failed','cancelled') THEN RETURN job.status='cancelled'; END IF;
+  -- Once commit starts, report its authoritative outcome instead of claiming
+  -- cancellation while the history transaction might already have committed.
+  IF job.phase IN ('committing','postprocess') THEN RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='import_commit_in_progress'; END IF;
+  UPDATE public.backend_import_jobs SET status='cancelled',message='导入任务已取消。',encrypted_request=NULL,
+    lease_id=NULL,lease_until=NULL,updated_at=clock_timestamp() WHERE id=p_id;
+  RETURN true;
+END $$;
+
+CREATE FUNCTION public.reconcile_backend_import_job(p_id TEXT,p_lease UUID) RETURNS JSONB
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
+DECLARE job public.backend_import_jobs; payload JSONB;
+BEGIN
+  SELECT * INTO job FROM public.backend_import_jobs WHERE id=p_id FOR UPDATE;
+  IF NOT FOUND OR p_lease IS NULL OR job.status<>'processing' OR job.lease_id IS DISTINCT FROM p_lease
+    OR job.lease_until IS NULL OR job.lease_until<=clock_timestamp() THEN RETURN NULL; END IF;
+  SELECT COALESCE(summary,'{}')||COALESCE(summary->'commitResult','{}') INTO payload
+    FROM public.official_import_tasks WHERE backend_job_id=p_id AND status='committed';
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  payload:=payload||jsonb_build_object('reviewRequired',false,'recovered',true);
+  UPDATE public.backend_import_jobs SET status='completed',phase='completed',progress=100,
+    message='导入完成',result=payload,error=NULL,encrypted_request=NULL,lease_id=NULL,lease_until=NULL,
+    updated_at=clock_timestamp() WHERE id=p_id;
+  RETURN payload;
+END $$;
+
+-- Fence the history transaction with the same job row used for reclaim and
+-- cancellation. An expired/old worker cannot write after losing its lease.
+DO $$
+DECLARE definition TEXT; marker TEXT;
+BEGIN
+  definition:=pg_get_functiondef('public.commit_official_import_records(uuid,uuid,jsonb,jsonb)'::regprocedure);
+  marker:='SELECT * INTO v_task';
+  IF position(marker IN definition)=0 THEN RAISE EXCEPTION 'official_import_fence_definition_changed'; END IF;
+  definition:=replace(definition,marker,$fence$
+  PERFORM 1 FROM public.backend_import_jobs j JOIN public.official_import_tasks t ON t.backend_job_id=j.id
+    WHERE t.id=p_task_id FOR UPDATE OF j;
+  IF EXISTS (SELECT 1 FROM public.backend_import_jobs j JOIN public.official_import_tasks t ON t.backend_job_id=j.id
+    WHERE t.id=p_task_id AND (j.status<>'processing' OR j.phase<>'committing' OR j.lease_until IS NULL OR j.lease_until<=clock_timestamp()
+      OR j.deadline_at<=clock_timestamp() OR j.lease_id IS NULL
+      OR j.lease_id::text IS DISTINCT FROM current_setting('app.import_job_lease',true))) THEN
+    RAISE EXCEPTION USING ERRCODE='55000',MESSAGE='import_job_lease_lost'; END IF;
+  SELECT * INTO v_task$fence$);
+  EXECUTE definition;
+END $$;
+
+CREATE FUNCTION public.commit_backend_import_records(p_job_id TEXT,p_lease UUID,p_task_id UUID,
+  p_user_id UUID,p_pools JSONB,p_history JSONB) RETURNS JSONB
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
+BEGIN
+  IF NOT EXISTS(SELECT 1 FROM public.official_import_tasks WHERE id=p_task_id
+    AND backend_job_id=p_job_id AND user_id=p_user_id) THEN RAISE EXCEPTION 'invalid_import_job_task'; END IF;
+  PERFORM set_config('app.import_job_lease',p_lease::text,true);
+  RETURN public.commit_official_import_records(p_task_id,p_user_id,p_pools,p_history);
+END $$;
+
+REVOKE ALL ON FUNCTION public.enqueue_backend_import_job(TEXT,UUID,TEXT,TEXT,INTEGER,TEXT),
+  public.claim_backend_import_job(TEXT,UUID,INTEGER),public.update_backend_import_job(TEXT,UUID,JSONB),
+  public.bind_backend_import_account(TEXT,UUID,TEXT,TEXT),
+  public.mutate_backend_import_staging(TEXT,UUID,UUID,TEXT,JSONB),
+  public.cancel_backend_import_job(TEXT,UUID),public.reconcile_backend_import_job(TEXT,UUID),public.commit_backend_import_records(TEXT,UUID,UUID,UUID,JSONB,JSONB)
+  FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.enqueue_backend_import_job(TEXT,UUID,TEXT,TEXT,INTEGER,TEXT),
+  public.claim_backend_import_job(TEXT,UUID,INTEGER),public.update_backend_import_job(TEXT,UUID,JSONB),
+  public.bind_backend_import_account(TEXT,UUID,TEXT,TEXT),
+  public.mutate_backend_import_staging(TEXT,UUID,UUID,TEXT,JSONB),
+  public.cancel_backend_import_job(TEXT,UUID),public.reconcile_backend_import_job(TEXT,UUID),public.commit_backend_import_records(TEXT,UUID,UUID,UUID,JSONB,JSONB)
+  TO service_role;
+NOTIFY pgrst,'reload schema';
+COMMIT;
+-- <<< END MIGRATION: active/2026101405_durable_backend_import_jobs.sql
+
+-- >>> BEGIN MIGRATION: active/2026101406_bound_public_statistics_refresh.sql
+BEGIN;
+
+ALTER TABLE public.statistics_jobs DROP CONSTRAINT statistics_jobs_refresh_minutes_check;
+ALTER TABLE public.statistics_jobs ADD CONSTRAINT statistics_jobs_refresh_minutes_check
+  CHECK (refresh_minutes IN (5,15,30,60));
+
+CREATE OR REPLACE FUNCTION public.claim_statistics_job(p_lease uuid) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
+DECLARE v_minutes integer; v_rows10 bigint; v_rows60 bigint; v_users bigint; v_job public.statistics_jobs;
+BEGIN
+  SELECT coalesce(sum(changed_rows) FILTER (WHERE minute_at>=now()-interval '10 minutes'),0),
+    coalesce(sum(changed_rows),0),count(DISTINCT contributor_id) FILTER (WHERE minute_at>=now()-interval '10 minutes')
+    INTO v_rows10,v_rows60,v_users FROM public.statistics_activity WHERE minute_at>=now()-interval '60 minutes';
+  v_minutes := CASE WHEN v_users>=5 OR v_rows10>=1000 THEN 15 WHEN v_rows60>0 THEN 30 ELSE 60 END;
+  DELETE FROM public.statistics_activity WHERE minute_at<now()-interval '65 minutes';
+  UPDATE public.statistics_jobs SET
+    refresh_minutes=CASE WHEN scope_key LIKE 'owner:%' AND v_minutes=15 THEN 5 ELSE v_minutes END,
+    next_refresh_at=coalesce(computed_at,now())+make_interval(mins=>
+      CASE WHEN scope_key LIKE 'owner:%' AND v_minutes=15 THEN 5 ELSE v_minutes END)
+    WHERE refresh_minutes IS DISTINCT FROM
+      CASE WHEN scope_key LIKE 'owner:%' AND v_minutes=15 THEN 5 ELSE v_minutes END
+      AND computed_at IS NOT NULL;
+  DELETE FROM public.statistics_jobs j WHERE
+    (scope_key LIKE 'pool:%' AND NOT EXISTS(SELECT 1 FROM public.get_app_visible_pools() p WHERE 'pool:'||p.pool_id=j.scope_key))
+    OR (scope_key LIKE 'group:%' AND NOT EXISTS(SELECT 1 FROM public.statistics_group_keys() g(scope_key) WHERE g.scope_key=j.scope_key))
+    OR (scope_key LIKE 'owner:%' AND NOT EXISTS(SELECT 1 FROM public.profiles p WHERE 'owner:'||p.id=j.scope_key));
+  DELETE FROM public.statistics_snapshots s WHERE NOT EXISTS(SELECT 1 FROM public.statistics_jobs j WHERE j.scope_key=s.scope_key);
+  UPDATE public.statistics_jobs SET next_refresh_at=now()+make_interval(mins=>refresh_minutes)
+    WHERE revision=published_revision AND scope_key<>'global_summary' AND next_refresh_at<=now();
+  SELECT * INTO v_job FROM public.statistics_jobs j
+    WHERE (revision<>published_revision OR scope_key='global_summary')
+      AND (computed_at IS NULL OR next_refresh_at<=now())
+      AND (lease_until IS NULL OR lease_until<now()) AND (retry_at IS NULL OR retry_at<=now())
+    ORDER BY next_refresh_at,CASE WHEN scope_key LIKE 'owner:%' THEN 2
+      WHEN scope_key LIKE 'pool:%' OR scope_key LIKE 'group:%' THEN 1 ELSE 0 END,scope_key
+    FOR UPDATE SKIP LOCKED LIMIT 1;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  IF v_job.scope_key LIKE 'owner:%' AND v_minutes=15 THEN v_minutes:=5; END IF;
+  UPDATE public.statistics_jobs SET lease_id=p_lease,lease_until=now()+interval '5 minutes',refresh_minutes=v_minutes
+    WHERE scope_key=v_job.scope_key;
+  RETURN jsonb_build_object('scopeKey',v_job.scope_key,'revision',v_job.revision,'refreshMinutes',v_minutes);
+END $$;
+
+-- A revision conflict retains the previous snapshot and waits for the scope's
+-- regular cadence. Continuous imports must not cause a one-minute rebuild loop.
+DO $$
+DECLARE definition text; signature text;
+BEGIN
+  FOREACH signature IN ARRAY ARRAY[
+    'public.publish_statistics_snapshot(text,bigint,uuid,jsonb,text)',
+    'public.compute_and_publish_legacy_statistics(text,bigint,uuid,text)'
+  ] LOOP
+    definition:=replace(pg_get_functiondef(signature::regprocedure),chr(13),'');
+    IF position('retry_at=now()+interval ''1 minute''' IN definition)=0 THEN
+      RAISE EXCEPTION 'statistics_conflict_retry_definition_changed: %',signature;
+    END IF;
+    EXECUTE replace(definition,'retry_at=now()+interval ''1 minute''',
+      'retry_at=now()+make_interval(mins=>greatest(5,refresh_minutes))');
+  END LOOP;
+END $$;
+
+CREATE FUNCTION public.read_statistics_job_revisions() RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public AS $$
+  SELECT coalesce(jsonb_object_agg(scope_key,revision::text),'{}'::jsonb)
+    FROM public.statistics_jobs WHERE scope_key LIKE 'pool:%' OR scope_key LIKE 'group:%';
+$$;
+REVOKE ALL ON FUNCTION public.read_statistics_job_revisions(),public.claim_statistics_job(uuid)
+  FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.read_statistics_job_revisions(),public.claim_statistics_job(uuid) TO service_role;
+
+UPDATE public.statistics_jobs SET refresh_minutes=15,
+  next_refresh_at=CASE WHEN computed_at IS NULL THEN next_refresh_at
+    ELSE greatest(next_refresh_at,computed_at+interval '15 minutes') END
+  WHERE scope_key NOT LIKE 'owner:%' AND refresh_minutes=5;
+
+COMMENT ON FUNCTION public.read_statistics_job_revisions() IS
+  'Service-only public scope revision map captured before a worker batch history read; changed scopes cannot reuse that batch.';
+NOTIFY pgrst,'reload schema';
+COMMIT;
+-- <<< END MIGRATION: active/2026101406_bound_public_statistics_refresh.sql
+
+-- >>> BEGIN MIGRATION: active/2026101407_indexed_statistics_history_pages.sql
+BEGIN;
+
+-- Keep the statistics_history eligibility predicate inside the query so the
+-- ID index can satisfy ORDER BY/LIMIT before a security-barrier view forces a
+-- full anti-join and sort. Only the trusted service worker may call this RPC.
+CREATE FUNCTION public.read_statistics_history_page(
+  p_pool_ids TEXT[],p_after BIGINT,p_upper BIGINT,p_limit INTEGER DEFAULT 1000
+) RETURNS JSONB
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,public
+SET max_parallel_workers_per_gather=0 AS $$
+DECLARE result JSONB;
+BEGIN
+  IF p_pool_ids IS NULL OR p_after IS NULL OR p_after<0 OR p_upper IS NULL OR p_upper<p_after
+    OR p_limit IS NULL OR p_limit<1 OR p_limit>1000 THEN
+    RAISE EXCEPTION USING ERRCODE='22023',MESSAGE='invalid_statistics_page_parameters';
+  END IF;
+  SELECT coalesce(jsonb_agg(page ORDER BY page.id),'[]'::jsonb) INTO result FROM (
+    SELECT h.id,h.record_id,h.user_id,h.game_uid,h.server_scope,h.server_id,h.region,
+      h.pool_id,h.pool_version,h.character_id,h.character_name,h.rarity,h.timestamp,h.seq_id,
+      h.is_new,h.is_free,h.is_info_book,h.special_type
+    FROM public.history h
+    WHERE h.id>p_after AND h.id<=p_upper AND h.pool_id=ANY(p_pool_ids)
+      AND NOT h.statistics_excluded AND NOT EXISTS (
+        SELECT 1 FROM public.account_statistics_exclusions e WHERE e.user_id=h.user_id
+          AND e.game_uid=COALESCE(NULLIF(btrim(h.game_uid),''),'legacy')
+          AND e.server_scope=COALESCE(h.server_scope,'legacy') AND e.pool_id=h.pool_id
+      )
+    ORDER BY h.id LIMIT p_limit
+  ) page;
+  RETURN result;
+END $$;
+REVOKE ALL ON FUNCTION public.read_statistics_history_page(TEXT[],BIGINT,BIGINT,INTEGER)
+  FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.read_statistics_history_page(TEXT[],BIGINT,BIGINT,INTEGER) TO service_role;
+COMMENT ON FUNCTION public.read_statistics_history_page(TEXT[],BIGINT,BIGINT,INTEGER) IS
+  'Service-only bounded ID pagination; eligibility exactly matches statistics_history, including persistent account/pool exclusions.';
+NOTIFY pgrst,'reload schema';
+COMMIT;
+-- <<< END MIGRATION: active/2026101407_indexed_statistics_history_pages.sql
+
 -- >>> BEGIN MIGRATION: active/2026101408_fix_pool_catalog_safe_updates.sql
 -- Explicit predicates keep catalog invalidation compatible with safeupdate.
 -- Every owner/scope must still be invalidated: catalog ordering can affect
@@ -40320,4 +42770,789 @@ SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at;
 
 COMMIT;
 -- <<< END MIGRATION: active/2026110705_release_471.sql
+
+-- >>> BEGIN MIGRATION: active/2026112901_admin_user_history_pools.sql
+BEGIN;
+
+CREATE FUNCTION public.read_admin_user_history_pools(p_user_id uuid)
+RETURNS jsonb
+LANGUAGE sql STABLE SECURITY INVOKER
+SET search_path = pg_catalog, public
+AS $$
+  SELECT COALESCE(jsonb_agg(to_jsonb(p) ORDER BY p.created_at DESC, p.pool_id), '[]'::jsonb)
+  FROM public.pools p
+  JOIN (SELECT DISTINCT pool_id FROM public.history WHERE user_id = p_user_id) h USING (pool_id);
+$$;
+
+REVOKE ALL ON FUNCTION public.read_admin_user_history_pools(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.read_admin_user_history_pools(uuid) TO service_role;
+
+COMMIT;
+-- <<< END MIGRATION: active/2026112901_admin_user_history_pools.sql
+
+-- >>> BEGIN MIGRATION: active/2026112902_atomic_history_server_label.sql
+BEGIN;
+
+CREATE FUNCTION public.update_history_server_label_atomic(
+  p_user_id uuid, p_game_uid text, p_source_scope text, p_source_region text,
+  p_server_id text, p_region text, p_merge boolean
+) RETURNS jsonb
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public
+AS $$
+DECLARE
+  source_ids bigint[];
+  deleted_count integer := 0;
+  updated_count integer := 0;
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended(p_user_id::text, 8612));
+
+  SELECT array_agg(h.id) INTO source_ids FROM (
+    SELECT id FROM public.history
+    WHERE user_id = p_user_id AND game_uid = p_game_uid AND (
+      p_merge OR (server_scope = p_source_scope AND
+        (p_source_scope <> 'legacy' OR coalesce(region, '') = p_source_region))
+    )
+    ORDER BY id FOR UPDATE
+  ) h;
+
+  IF source_ids IS NULL OR NOT EXISTS (
+    SELECT 1 FROM public.history WHERE id = ANY(source_ids) AND server_scope = p_source_scope
+      AND (p_source_scope <> 'legacy' OR coalesce(region, '') = p_source_region)
+  ) THEN
+    RAISE EXCEPTION USING ERRCODE = '40001', MESSAGE = 'history_server_scope_changed';
+  END IF;
+
+  IF p_merge THEN
+    -- Equal sequences with different contents require a decision before any rows can be removed.
+    IF EXISTS (
+      SELECT 1 FROM public.history h WHERE h.id = ANY(source_ids) AND h.seq_id IS NOT NULL
+      GROUP BY h.pool_id, h.seq_id HAVING COUNT(DISTINCT jsonb_build_array(
+        h.timestamp, h.rarity, COALESCE(NULLIF(h.character_id, ''), NULLIF(h.character_name, ''), h.item_name),
+        h.is_free IS TRUE, h.is_info_book IS TRUE, h.special_type, h.pool_version,
+        h.statistics_excluded, h.edit_version
+      )) > 1
+    ) THEN
+      RAISE EXCEPTION USING ERRCODE = '40001', MESSAGE = 'history_server_merge_record_conflict';
+    END IF;
+
+    DELETE FROM public.history h USING (
+      SELECT id, row_number() OVER (PARTITION BY pool_id, seq_id ORDER BY (server_scope = p_server_id) DESC, id) AS position
+      FROM public.history WHERE id = ANY(source_ids) AND seq_id IS NOT NULL
+    ) duplicates WHERE h.id = duplicates.id AND duplicates.position > 1;
+    GET DIAGNOSTICS deleted_count = ROW_COUNT;
+  END IF;
+
+  UPDATE public.history SET server_id = p_server_id, region = p_region, updated_at = now()
+  WHERE id = ANY(source_ids);
+  GET DIAGNOSTICS updated_count = ROW_COUNT;
+  RETURN jsonb_build_object('updated', updated_count, 'deletedDuplicates', deleted_count);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.update_history_server_label_atomic(uuid, text, text, text, text, text, boolean) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.update_history_server_label_atomic(uuid, text, text, text, text, text, boolean) TO service_role;
+
+COMMIT;
+-- <<< END MIGRATION: active/2026112902_atomic_history_server_label.sql
+
+-- >>> BEGIN MIGRATION: active/2026112903_atomic_file_history_save.sql
+BEGIN;
+
+ALTER TABLE public.history ADD COLUMN target_status_explicit boolean NOT NULL DEFAULT false;
+ALTER TABLE public.history ADD COLUMN import_free_status_known boolean NOT NULL DEFAULT true;
+
+-- The original primary key can survive migration 053 on a fresh schema.
+-- Keep the database row ID as the primary key and let the scoped sequence constraint enforce pull identity.
+DO $$
+DECLARE prior record;
+BEGIN
+  FOR prior IN
+    SELECT conname FROM pg_constraint WHERE conrelid = 'public.history'::regclass AND contype IN ('p', 'u')
+      AND conkey = ARRAY[(SELECT attnum FROM pg_attribute WHERE attrelid = 'public.history'::regclass AND attname = 'user_id'),
+        (SELECT attnum FROM pg_attribute WHERE attrelid = 'public.history'::regclass AND attname = 'record_id')]
+  LOOP
+    EXECUTE format('ALTER TABLE public.history DROP CONSTRAINT %I', prior.conname);
+  END LOOP;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.history'::regclass AND contype = 'p') THEN
+    ALTER TABLE public.history ADD PRIMARY KEY (id);
+  END IF;
+END;
+$$;
+
+CREATE INDEX history_file_import_candidates ON public.history (user_id, game_uid, server_scope, pool_id, timestamp, rarity);
+CREATE INDEX history_legacy_import_identity ON public.history (user_id, record_id)
+  WHERE game_uid IS NULL OR seq_id IS NULL;
+
+CREATE TABLE public.file_history_import_batches (
+  user_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  upload_id uuid NOT NULL,
+  batch_no integer NOT NULL,
+  fingerprint text NOT NULL,
+  receipt jsonb NOT NULL,
+  invalidated boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, upload_id, batch_no)
+);
+
+CREATE TABLE public.file_history_import_matches (
+  user_id uuid NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  upload_id uuid NOT NULL,
+  history_id bigint NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, upload_id, history_id)
+);
+CREATE INDEX file_history_import_matches_by_record ON public.file_history_import_matches (user_id, history_id);
+
+ALTER TABLE public.file_history_import_batches ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.file_history_import_matches ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.file_history_import_batches, public.file_history_import_matches FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, DELETE ON public.file_history_import_batches, public.file_history_import_matches TO service_role;
+
+CREATE FUNCTION public.invalidate_file_history_import_receipts() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+BEGIN
+  UPDATE public.file_history_import_batches b SET invalidated = true
+  WHERE NOT b.invalidated AND EXISTS (
+    SELECT 1 FROM removed_history h JOIN public.file_history_import_matches m
+      ON m.user_id = h.user_id AND m.history_id = h.id
+    WHERE m.user_id = b.user_id AND m.upload_id = b.upload_id
+  );
+  RETURN NULL;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.invalidate_file_history_import_receipts() FROM PUBLIC, anon, authenticated;
+
+CREATE TRIGGER invalidate_file_history_import_receipts
+AFTER DELETE ON public.history REFERENCING OLD TABLE AS removed_history
+FOR EACH STATEMENT EXECUTE FUNCTION public.invalidate_file_history_import_receipts();
+
+CREATE FUNCTION public.save_file_history_rows(p_user_id uuid, p_rows jsonb, p_upload_id uuid, p_batch_no integer)
+RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public
+AS $$
+DECLARE
+  incoming public.history;
+  matched public.history;
+  raw jsonb;
+  inserted integer := 0;
+  existing integer := 0;
+  conflicts integer := 0;
+  changed integer;
+  scope text;
+  incoming_id bigint;
+  weak_sequence boolean;
+  next_sequence text;
+  kwer_source boolean;
+  known_free boolean;
+  known_special boolean;
+  prior_batch public.file_history_import_batches;
+  reserved_ids bigint[];
+  result jsonb;
+  input_fingerprint text := md5((SELECT jsonb_agg(value - 'updated_at') FROM jsonb_array_elements(p_rows))::text);
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended(p_user_id::text, 8612));
+  IF p_upload_id IS NOT NULL THEN
+    DELETE FROM public.file_history_import_batches WHERE user_id = p_user_id AND created_at < now() - interval '1 day';
+    DELETE FROM public.file_history_import_matches WHERE user_id = p_user_id AND created_at < now() - interval '1 day';
+    SELECT * INTO prior_batch FROM public.file_history_import_batches
+    WHERE user_id = p_user_id AND upload_id = p_upload_id AND batch_no = p_batch_no;
+    IF FOUND THEN
+      IF prior_batch.invalidated OR prior_batch.fingerprint IS DISTINCT FROM input_fingerprint THEN
+        RAISE EXCEPTION USING ERRCODE = '40001', MESSAGE = 'file_import_batch_changed';
+      END IF;
+      RETURN prior_batch.receipt;
+    END IF;
+
+    SELECT coalesce(array_agg(h.id), '{}') INTO reserved_ids
+    FROM jsonb_to_recordset(p_rows) r (game_uid text, server_id text, pool_id text, seq_id text, record_id text, region text)
+    CROSS JOIN LATERAL (SELECT nullif(btrim(r.game_uid), '') AS uid,
+      coalesce(nullif(btrim(r.server_id), ''), 'legacy') AS scope,
+      nullif(btrim(r.seq_id), '') AS seq) input
+    JOIN public.history h ON h.user_id = p_user_id AND h.pool_id = r.pool_id AND h.server_scope = input.scope
+      AND (h.game_uid = input.uid OR (h.game_uid IS NULL AND input.uid IS NULL))
+      AND (h.seq_id = input.seq OR (input.seq IS NULL AND h.seq_id IS NULL AND h.record_id = r.record_id))
+      AND (input.scope <> 'legacy' OR (input.uid IS NOT NULL AND input.seq IS NOT NULL) OR coalesce(h.region, '') = coalesce(r.region, ''));
+  END IF;
+  -- Reserve official identities before a legacy content match can consume them.
+  FOR raw IN
+    SELECT entry.value FROM jsonb_array_elements(p_rows) WITH ORDINALITY entry(value, position)
+    ORDER BY CASE WHEN p_upload_id IS NULL THEN 0
+      WHEN nullif(btrim(entry.value->>'seq_id'), '') IS NULL OR btrim(entry.value->>'seq_id') ~ '^(endgacha|xlsx):' THEN 1
+      ELSE 0 END,
+      CASE WHEN p_upload_id IS NOT NULL AND entry.value->>'import_free_status_known' = 'false' THEN 1 ELSE 0 END,
+      entry.position
+  LOOP
+    incoming := jsonb_populate_record(NULL::public.history, raw);
+    incoming.seq_id := nullif(btrim(incoming.seq_id), '');
+    incoming.game_uid := nullif(btrim(incoming.game_uid), '');
+    scope := coalesce(nullif(btrim(incoming.server_id), ''), 'legacy');
+    weak_sequence := incoming.seq_id IS NULL OR incoming.seq_id ~ '^(endgacha|xlsx):';
+    kwer_source := coalesce(incoming.seq_id LIKE 'endgacha:%', false)
+      OR coalesce(incoming.record_id LIKE 'endgacha:%', false)
+      OR coalesce(incoming.batch_id LIKE 'endgacha:%', false);
+    known_free := coalesce(incoming.import_free_status_known, true);
+    known_special := NOT kwer_source OR incoming.special_type IS NOT NULL;
+
+    IF incoming.seq_id IS NOT NULL THEN
+      SELECT h.* INTO matched FROM public.history h WHERE h.user_id = p_user_id
+        AND (h.game_uid = incoming.game_uid OR (incoming.game_uid IS NULL AND h.game_uid IS NULL))
+        AND h.server_scope = scope
+        AND h.pool_id = incoming.pool_id AND h.seq_id = incoming.seq_id
+        AND (incoming.game_uid IS NOT NULL OR scope <> 'legacy' OR coalesce(h.region, '') = coalesce(incoming.region, ''))
+        ORDER BY h.id LIMIT 1 FOR UPDATE;
+    ELSE
+      SELECT h.* INTO matched FROM public.history h WHERE h.user_id = p_user_id
+        AND h.seq_id IS NULL AND h.record_id = incoming.record_id AND h.pool_id = incoming.pool_id
+        AND (h.game_uid = incoming.game_uid OR (incoming.game_uid IS NULL AND h.game_uid IS NULL))
+        AND h.server_scope = scope
+        AND (scope <> 'legacy' OR coalesce(h.region, '') = coalesce(incoming.region, ''))
+        ORDER BY h.id LIMIT 1 FOR UPDATE;
+    END IF;
+
+    IF matched.id IS NOT NULL THEN
+      IF p_upload_id IS NOT NULL THEN
+        INSERT INTO public.file_history_import_matches (user_id, upload_id, history_id)
+        VALUES (p_user_id, p_upload_id, matched.id) ON CONFLICT DO NOTHING;
+      END IF;
+      IF matched.timestamp IS DISTINCT FROM incoming.timestamp
+        OR matched.rarity IS DISTINCT FROM incoming.rarity
+        OR (matched.character_id IS NOT NULL AND incoming.character_id IS NOT NULL
+          AND matched.character_id IS DISTINCT FROM incoming.character_id)
+        OR ((matched.character_id IS NULL OR incoming.character_id IS NULL)
+          AND coalesce(matched.character_name, matched.item_name) IS NOT NULL
+          AND coalesce(incoming.character_name, incoming.item_name) IS NOT NULL
+          AND coalesce(matched.character_name, matched.item_name) <> coalesce(incoming.character_name, incoming.item_name))
+        OR (known_special AND matched.special_type IS DISTINCT FROM incoming.special_type)
+        OR (known_free AND matched.import_free_status_known AND (matched.is_free IS TRUE) <> (incoming.is_free IS TRUE))
+        OR (matched.is_info_book IS TRUE) <> (incoming.is_info_book IS TRUE) THEN
+        conflicts := conflicts + 1;
+      ELSE
+        existing := existing + 1;
+        IF known_free AND NOT matched.import_free_status_known THEN
+          UPDATE public.history SET is_free = incoming.is_free, import_free_status_known = true, updated_at = now()
+          WHERE id = matched.id;
+        END IF;
+      END IF;
+      CONTINUE;
+    END IF;
+
+    IF p_upload_id IS NOT NULL AND incoming.timestamp IS NOT NULL THEN
+      SELECT h.* INTO matched FROM public.history h WHERE h.user_id = p_user_id
+        AND (h.game_uid = incoming.game_uid OR (incoming.game_uid IS NULL AND h.game_uid IS NULL))
+        AND h.server_scope = scope AND h.pool_id = incoming.pool_id
+        AND (scope <> 'legacy' OR coalesce(h.region, '') = coalesce(incoming.region, ''))
+        AND ((weak_sequence AND (h.seq_id !~ '^(endgacha|xlsx):'
+            OR (kwer_source AND (h.seq_id LIKE 'endgacha:%' OR h.record_id LIKE 'endgacha:%'))))
+          OR (NOT weak_sequence AND (h.seq_id IS NULL OR h.seq_id ~ '^(endgacha|xlsx):')))
+        AND h.timestamp = incoming.timestamp AND h.rarity = incoming.rarity
+        AND CASE WHEN h.character_id IS NOT NULL AND incoming.character_id IS NOT NULL THEN h.character_id = incoming.character_id
+          ELSE coalesce(h.character_name, h.item_name) = coalesce(incoming.character_name, incoming.item_name) END
+        AND (NOT known_free OR NOT h.import_free_status_known OR (h.is_free IS TRUE) = (incoming.is_free IS TRUE))
+        AND (NOT known_special OR h.special_type IS NOT DISTINCT FROM incoming.special_type
+          OR (h.special_type IS NULL AND (h.seq_id LIKE 'endgacha:%' OR h.record_id LIKE 'endgacha:%' OR h.batch_id LIKE 'endgacha:%')))
+        AND h.special_type IS DISTINCT FROM 'gift'
+        AND incoming.special_type IS DISTINCT FROM 'gift'
+        AND (h.is_info_book IS TRUE) = (incoming.is_info_book IS TRUE)
+        AND h.id <> ALL(reserved_ids)
+        AND NOT EXISTS (SELECT 1 FROM public.file_history_import_matches m WHERE m.user_id = p_user_id
+          AND m.upload_id = p_upload_id AND m.history_id = h.id)
+      ORDER BY (h.import_free_status_known AND known_free) DESC, h.id LIMIT 1 FOR UPDATE;
+
+      IF FOUND THEN
+        -- Keep a real sequence. Assign a matched synthetic row to this occurrence
+        -- so a different occurrence in a later batch cannot also claim it by ID.
+        next_sequence := CASE WHEN matched.seq_id IS NULL OR matched.seq_id ~ '^(endgacha|xlsx):'
+          THEN coalesce(incoming.seq_id, matched.seq_id) ELSE matched.seq_id END;
+        IF next_sequence IS DISTINCT FROM matched.seq_id OR (known_free AND NOT matched.import_free_status_known)
+          OR (known_special AND incoming.special_type IS DISTINCT FROM matched.special_type) THEN
+          UPDATE public.history
+          SET seq_id = next_sequence,
+            is_free = CASE WHEN known_free THEN incoming.is_free ELSE matched.is_free END,
+            import_free_status_known = known_free OR matched.import_free_status_known,
+            special_type = CASE WHEN known_special THEN incoming.special_type ELSE matched.special_type END,
+            updated_at = now()
+          WHERE id = matched.id;
+        END IF;
+        INSERT INTO public.file_history_import_matches (user_id, upload_id, history_id)
+        VALUES (p_user_id, p_upload_id, matched.id);
+        existing := existing + 1;
+        CONTINUE;
+      END IF;
+    END IF;
+
+    INSERT INTO public.history (
+      user_id, record_id, pool_id, pool_version, seq_id, game_uid, nick_name, rarity,
+      character_name, item_name, character_id, timestamp, pity, is_free, import_free_status_known, is_info_book,
+      is_new, is_standard, target_status_explicit, server_id, region, batch_id, special_type, updated_at
+    ) VALUES (
+      p_user_id, incoming.record_id, incoming.pool_id, incoming.pool_version, incoming.seq_id,
+      incoming.game_uid, incoming.nick_name, incoming.rarity, incoming.character_name, incoming.item_name,
+      incoming.character_id, incoming.timestamp, incoming.pity, incoming.is_free IS TRUE, known_free, incoming.is_info_book IS TRUE,
+      incoming.is_new IS TRUE, incoming.is_standard, coalesce(incoming.target_status_explicit, false), incoming.server_id, incoming.region, incoming.batch_id,
+      incoming.special_type, now()
+    ) ON CONFLICT DO NOTHING RETURNING id INTO incoming_id;
+    GET DIAGNOSTICS changed = ROW_COUNT;
+    inserted := inserted + changed;
+    conflicts := conflicts + (1 - changed);
+    IF changed = 1 AND p_upload_id IS NOT NULL THEN
+      INSERT INTO public.file_history_import_matches (user_id, upload_id, history_id) VALUES (p_user_id, p_upload_id, incoming_id);
+    END IF;
+  END LOOP;
+
+  result := jsonb_build_object('inserted', inserted, 'existing', existing, 'conflicts', conflicts);
+  IF p_upload_id IS NOT NULL THEN
+    INSERT INTO public.file_history_import_batches (user_id, upload_id, batch_no, fingerprint, receipt)
+    VALUES (p_user_id, p_upload_id, p_batch_no, input_fingerprint, result);
+  END IF;
+  RETURN result;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.save_file_history_rows(uuid, jsonb, uuid, integer) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.save_file_history_rows(uuid, jsonb, uuid, integer) TO service_role;
+
+COMMIT;
+-- <<< END MIGRATION: active/2026112903_atomic_file_history_save.sql
+
+-- >>> BEGIN MIGRATION: active/2026112904_personal_six_star_classification.sql
+BEGIN;
+
+UPDATE public.personal_analysis_owner_state
+SET history_revision = history_revision + 1, analysis_schema_version = 7,
+    dirty_since = coalesce(dirty_since, now()), last_error = NULL, next_attempt_at = NULL
+WHERE analysis_schema_version < 7;
+
+UPDATE public.personal_analysis_scope_state
+SET history_revision = history_revision + 1, analysis_schema_version = 7,
+    dirty_since = coalesce(dirty_since, now()), last_error = NULL, next_attempt_at = NULL
+WHERE analysis_schema_version < 7;
+
+ALTER TABLE public.personal_analysis_owner_state ALTER COLUMN analysis_schema_version SET DEFAULT 7;
+ALTER TABLE public.personal_analysis_scope_state ALTER COLUMN analysis_schema_version SET DEFAULT 7;
+
+CREATE OR REPLACE FUNCTION public.enforce_personal_analysis_schema_v6() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, public AS $$
+BEGIN
+  NEW.analysis_schema_version := greatest(coalesce(NEW.analysis_schema_version, 7), 7);
+  RETURN NEW;
+END;
+$$;
+
+NOTIFY pgrst, 'reload schema';
+COMMIT;
+-- <<< END MIGRATION: active/2026112904_personal_six_star_classification.sql
+
+-- >>> BEGIN MIGRATION: active/2026112905_shared_pool_catalog_writes.sql
+BEGIN;
+
+ALTER TABLE public.pools ALTER COLUMN user_id DROP NOT NULL;
+ALTER TABLE public.pools DROP CONSTRAINT IF EXISTS pools_user_id_fkey;
+ALTER TABLE public.pools ADD CONSTRAINT pools_user_id_fkey
+  FOREIGN KEY (user_id) REFERENCES public.profiles(id) ON DELETE SET NULL;
+REVOKE DELETE ON public.pools FROM anon, authenticated;
+
+CREATE FUNCTION public.save_shared_pool_metadata(p_user_id uuid, p_rows jsonb)
+RETURNS integer LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public AS $$
+DECLARE
+  item public.pools;
+  changed integer;
+  saved integer := 0;
+BEGIN
+  FOR item IN SELECT r.* FROM jsonb_populate_recordset(NULL::public.pools, p_rows) r ORDER BY r.pool_id LOOP
+    INSERT INTO public.pools (user_id, pool_id, name, name_en, type, extra_subtype, extra_rule_profile,
+      extra_series_key, extra_series_phase, locked, is_limited_weapon, up_character, description,
+      banner_url, start_time, end_time, featured_characters, updated_at)
+    VALUES (p_user_id, item.pool_id, item.name, item.name_en, item.type, item.extra_subtype, item.extra_rule_profile,
+      item.extra_series_key, item.extra_series_phase, item.locked, item.is_limited_weapon, item.up_character,
+      item.description, item.banner_url, item.start_time, item.end_time, item.featured_characters, now())
+    ON CONFLICT (pool_id) DO UPDATE SET
+      name = EXCLUDED.name, name_en = EXCLUDED.name_en, type = EXCLUDED.type,
+      extra_subtype = EXCLUDED.extra_subtype, extra_rule_profile = EXCLUDED.extra_rule_profile,
+      extra_series_key = EXCLUDED.extra_series_key, extra_series_phase = EXCLUDED.extra_series_phase,
+      locked = CASE WHEN public.pools.user_id = p_user_id THEN EXCLUDED.locked ELSE public.pools.locked END,
+      is_limited_weapon = EXCLUDED.is_limited_weapon, up_character = EXCLUDED.up_character,
+      description = EXCLUDED.description, banner_url = EXCLUDED.banner_url,
+      start_time = EXCLUDED.start_time, end_time = EXCLUDED.end_time,
+      featured_characters = EXCLUDED.featured_characters, updated_at = now()
+    WHERE public.pools.locked IS NOT TRUE OR public.pools.user_id = p_user_id;
+    GET DIAGNOSTICS changed = ROW_COUNT;
+    saved := saved + changed;
+  END LOOP;
+  RETURN saved;
+END;
+$$;
+
+CREATE FUNCTION public.save_pool_catalog_checked(
+  p_pool_id text, p_insert_payload jsonb, p_update_payload jsonb, p_alias_rows jsonb,
+  p_pool_character_rows jsonb, p_actor_user_id uuid, p_expected_updated_at timestamptz
+) RETURNS void LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public AS $$
+DECLARE
+  current_version timestamptz;
+BEGIN
+  LOCK TABLE public.pool_id_aliases IN SHARE ROW EXCLUSIVE MODE;
+  SELECT updated_at INTO current_version FROM public.pools WHERE pool_id = p_pool_id FOR UPDATE;
+  IF FOUND THEN
+    IF p_expected_updated_at IS NULL OR current_version IS DISTINCT FROM p_expected_updated_at THEN
+      RAISE EXCEPTION USING ERRCODE = '40001', MESSAGE = 'pool_catalog_edit_conflict';
+    END IF;
+  ELSIF p_expected_updated_at IS NOT NULL THEN
+    RAISE EXCEPTION USING ERRCODE = 'P0002', MESSAGE = 'pool_not_found';
+  END IF;
+
+  PERFORM public.admin_save_pool_catalog(p_pool_id, p_insert_payload, p_update_payload,
+    p_alias_rows, p_pool_character_rows, p_actor_user_id);
+END;
+$$;
+
+CREATE FUNCTION public.delete_pool_catalog_checked(p_pool_id text, p_expected_updated_at timestamptz)
+RETURNS void LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public AS $$
+DECLARE
+  current_version timestamptz;
+BEGIN
+  LOCK TABLE public.pool_id_aliases IN SHARE ROW EXCLUSIVE MODE;
+  SELECT updated_at INTO current_version FROM public.pools WHERE pool_id = p_pool_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION USING ERRCODE = 'P0002', MESSAGE = 'pool_not_found'; END IF;
+  IF current_version IS DISTINCT FROM p_expected_updated_at THEN
+    RAISE EXCEPTION USING ERRCODE = '40001', MESSAGE = 'pool_catalog_edit_conflict';
+  END IF;
+  DELETE FROM public.pool_characters WHERE pool_id = p_pool_id;
+  DELETE FROM public.pools WHERE pool_id = p_pool_id;
+  PERFORM public.admin_pool_catalog_bump_cache();
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.save_pool_catalog_checked(text, jsonb, jsonb, jsonb, jsonb, uuid, timestamptz),
+  public.delete_pool_catalog_checked(text, timestamptz), public.save_shared_pool_metadata(uuid, jsonb) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.save_pool_catalog_checked(text, jsonb, jsonb, jsonb, jsonb, uuid, timestamptz),
+  public.delete_pool_catalog_checked(text, timestamptz), public.save_shared_pool_metadata(uuid, jsonb) TO service_role;
+
+COMMIT;
+-- <<< END MIGRATION: active/2026112905_shared_pool_catalog_writes.sql
+
+-- >>> BEGIN MIGRATION: active/2026112906_admin_auth_directory.sql
+BEGIN;
+
+CREATE FUNCTION public.find_auth_account_by_email(p_email text)
+RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
+  SELECT id FROM auth.users
+  WHERE lower(email) = lower(btrim(p_email)) AND deleted_at IS NULL
+  ORDER BY (is_sso_user IS FALSE) DESC, created_at, id LIMIT 1;
+$$;
+
+CREATE FUNCTION public.read_admin_user_directory(
+  p_search text, p_role text, p_sort text, p_ascending boolean, p_page integer, p_limit integer
+) RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
+  WITH directory AS (
+    SELECT a.id,
+      coalesce(p.username, nullif(left(regexp_replace(coalesce(a.raw_user_meta_data->>'username', split_part(a.email, '@', 1)),
+        '[^0-9A-Za-z_一-龥-]', '', 'g'), 50), ''), 'user_' || left(a.id::text, 8)) AS username,
+      CASE WHEN lower(a.email) LIKE '%@oauth.local.invalid' THEN p.email ELSE coalesce(p.email, lower(a.email)) END AS email,
+      coalesce(p.role, 'user') AS role, coalesce(p.created_at, a.created_at) AS created_at,
+      coalesce(p.updated_at, a.updated_at) AS updated_at, p.last_seen_at,
+      a.last_sign_in_at AS auth_last_sign_in_at, a.email_confirmed_at, p.id IS NOT NULL AS profile_exists
+    FROM auth.users a LEFT JOIN public.profiles p ON p.id = a.id
+    WHERE a.deleted_at IS NULL
+  ), matched AS MATERIALIZED (
+    SELECT *, CASE role WHEN 'super_admin' THEN 3 WHEN 'admin' THEN 2 ELSE 1 END AS role_order
+    FROM directory
+    WHERE (p_role = 'all' OR role = p_role)
+      AND (p_search = '' OR strpos(lower(username), lower(p_search)) > 0
+        OR strpos(lower(coalesce(email, '')), lower(p_search)) > 0 OR strpos(id::text, lower(p_search)) > 0)
+  ), page AS (
+    SELECT *, row_number() OVER (ORDER BY
+      CASE WHEN p_sort = 'username' AND p_ascending THEN lower(username) END ASC NULLS LAST,
+      CASE WHEN p_sort = 'username' AND NOT p_ascending THEN lower(username) END DESC NULLS LAST,
+      CASE WHEN p_sort = 'email' AND p_ascending THEN lower(email) END ASC NULLS LAST,
+      CASE WHEN p_sort = 'email' AND NOT p_ascending THEN lower(email) END DESC NULLS LAST,
+      CASE WHEN p_sort = 'role' AND p_ascending THEN role_order END ASC NULLS LAST,
+      CASE WHEN p_sort = 'role' AND NOT p_ascending THEN role_order END DESC NULLS LAST,
+      CASE WHEN p_sort = 'last_seen_at' AND p_ascending THEN last_seen_at END ASC NULLS LAST,
+      CASE WHEN p_sort = 'last_seen_at' AND NOT p_ascending THEN last_seen_at END DESC NULLS LAST,
+      CASE WHEN p_sort = 'created_at' AND p_ascending THEN created_at END ASC NULLS LAST,
+      CASE WHEN p_sort = 'created_at' AND NOT p_ascending THEN created_at END DESC NULLS LAST,
+      id
+    ) AS position FROM matched ORDER BY position
+    LIMIT least(greatest(p_limit, 1), 200)
+    OFFSET (greatest(p_page, 1)::bigint - 1) * least(greatest(p_limit, 1), 200)
+  )
+  SELECT jsonb_build_object('total', (SELECT count(*) FROM matched),
+    'users', coalesce(jsonb_agg(to_jsonb(page) - 'position' - 'role_order' ORDER BY position), '[]'::jsonb)) FROM page;
+$$;
+
+REVOKE ALL ON FUNCTION public.find_auth_account_by_email(text),
+  public.read_admin_user_directory(text, text, text, boolean, integer, integer) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.find_auth_account_by_email(text),
+  public.read_admin_user_directory(text, text, text, boolean, integer, integer) TO service_role;
+
+COMMIT;
+-- <<< END MIGRATION: active/2026112906_admin_auth_directory.sql
+
+-- >>> BEGIN MIGRATION: active/2026112907_publish_public_trend_cache.sql
+BEGIN;
+
+CREATE OR REPLACE FUNCTION public.refresh_public_pool_trend_cache()
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public
+SET statement_timeout = '120s'
+AS $$
+DECLARE
+  refreshed_count integer;
+  refreshed_at timestamptz := now();
+BEGIN
+  PERFORM pg_advisory_xact_lock(7616039101);
+
+  CREATE TEMP TABLE public_trend_refresh ON COMMIT DROP AS
+  WITH daily AS MATERIALIZED (
+    SELECT h.timestamp::date AS day, h.pool_id,
+      CASE
+        WHEN p.type = 'extra' OR h.pool_id LIKE 'joint_%' OR h.pool_id LIKE 'extra_%' THEN 'extra'
+        WHEN p.type IN ('limited', 'limited_character') OR h.pool_id LIKE 'special_%' THEN 'limited'
+        WHEN p.type IN ('weapon', 'limited_weapon') OR h.pool_id LIKE 'weapon%' OR h.pool_id LIKE 'wepon%' THEN 'weapon'
+        WHEN p.type IN ('standard', 'beginner') OR h.pool_id IN ('standard', 'beginner') THEN 'standard'
+        WHEN coalesce(h.is_standard, false) THEN 'standard'
+        ELSE 'limited'
+      END AS pool_type,
+      count(*) AS pulls, count(*) FILTER (WHERE h.rarity = 6) AS six_star,
+      count(*) FILTER (WHERE h.rarity = 5) AS five_star, max(h.updated_at) AS latest_update
+    FROM public.statistics_history h LEFT JOIN public.pools p ON p.pool_id = h.pool_id
+    WHERE h.pool_id IS NOT NULL AND h.timestamp IS NOT NULL
+      AND h.special_type IS DISTINCT FROM 'gift' AND h.is_free IS NOT TRUE
+    GROUP BY 1, 2, 3
+  ), scopes AS (
+    SELECT time_bucket.granularity, time_bucket.period_start,
+      coalesce(d.pool_type, 'all') AS pool_type, coalesce(d.pool_id, 'all') AS pool_id,
+      sum(d.pulls)::bigint AS pulls, sum(d.six_star)::bigint AS six_star,
+      sum(d.five_star)::bigint AS five_star, max(d.latest_update) AS latest_update
+    FROM daily d CROSS JOIN LATERAL (VALUES
+      ('day', d.day), ('week', date_trunc('week', d.day::timestamp)::date)
+    ) time_bucket(granularity, period_start)
+    GROUP BY time_bucket.granularity, time_bucket.period_start, ROLLUP(d.pool_type, d.pool_id)
+  )
+  SELECT m.metric, s.granularity, s.period_start, s.pool_type, s.pool_id, m.value,
+    md5(concat_ws(':', m.metric, s.granularity, s.period_start::text, s.pool_type, s.pool_id,
+      m.value::text, coalesce(s.latest_update::text, ''))) AS source_version
+  FROM scopes s CROSS JOIN LATERAL (VALUES
+    ('pulls', s.pulls), ('six_star', s.six_star), ('five_star', s.five_star)
+  ) m(metric, value);
+
+  -- Row-level writes keep the last complete generation visible to readers until commit.
+  DELETE FROM public.public_pool_trend_cache;
+  INSERT INTO public.public_pool_trend_cache (metric, granularity, period_start, pool_type, pool_id, value, source_version, updated_at)
+  SELECT metric, granularity, period_start, pool_type, pool_id, value, source_version, refreshed_at
+  FROM pg_temp.public_trend_refresh;
+  GET DIAGNOSTICS refreshed_count = ROW_COUNT;
+  DROP TABLE pg_temp.public_trend_refresh;
+
+  RETURN jsonb_build_object('success', true, 'refreshedTrendRows', refreshed_count, 'updatedAt', refreshed_at);
+END;
+$$;
+
+COMMIT;
+-- <<< END MIGRATION: active/2026112907_publish_public_trend_cache.sql
+
+-- >>> BEGIN MIGRATION: active/2026112908_timed_statistics_maintenance.sql
+BEGIN;
+
+CREATE TABLE public.statistics_worker_maintenance (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+  next_run_at timestamptz NOT NULL DEFAULT '-infinity',
+  refresh_minutes integer NOT NULL DEFAULT 60
+);
+ALTER TABLE public.statistics_worker_maintenance ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.statistics_worker_maintenance FROM PUBLIC, anon, authenticated;
+INSERT INTO public.statistics_worker_maintenance DEFAULT VALUES;
+
+CREATE FUNCTION public.run_statistics_worker_maintenance() RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+DECLARE
+  run_at timestamptz;
+  cadence integer;
+  rows10 bigint;
+  rows60 bigint;
+  contributors bigint;
+BEGIN
+  SELECT next_run_at, refresh_minutes INTO run_at, cadence FROM public.statistics_worker_maintenance WHERE singleton;
+  IF run_at <= now() AND pg_try_advisory_xact_lock(7616039102) THEN
+    SELECT next_run_at, refresh_minutes INTO run_at, cadence FROM public.statistics_worker_maintenance WHERE singleton;
+    IF run_at <= now() THEN
+      SELECT coalesce(sum(changed_rows) FILTER (WHERE minute_at >= now() - interval '10 minutes'), 0),
+        coalesce(sum(changed_rows), 0), count(DISTINCT contributor_id) FILTER (WHERE minute_at >= now() - interval '10 minutes')
+      INTO rows10, rows60, contributors FROM public.statistics_activity WHERE minute_at >= now() - interval '60 minutes';
+      cadence := CASE WHEN contributors >= 5 OR rows10 >= 1000 THEN 15 WHEN rows60 > 0 THEN 30 ELSE 60 END;
+      UPDATE public.statistics_worker_maintenance SET next_run_at = now() + interval '1 minute', refresh_minutes = cadence WHERE singleton;
+      DELETE FROM public.statistics_activity WHERE minute_at < now() - interval '65 minutes';
+      UPDATE public.statistics_jobs SET
+        refresh_minutes = CASE WHEN scope_key LIKE 'owner:%' AND cadence = 15 THEN 5 ELSE cadence END,
+        next_refresh_at = computed_at + make_interval(mins => CASE WHEN scope_key LIKE 'owner:%' AND cadence = 15 THEN 5 ELSE cadence END)
+      WHERE computed_at IS NOT NULL AND (lease_until IS NULL OR lease_until < now())
+        AND refresh_minutes IS DISTINCT FROM CASE WHEN scope_key LIKE 'owner:%' AND cadence = 15 THEN 5 ELSE cadence END;
+      WITH live_pools AS MATERIALIZED (SELECT 'pool:' || pool_id AS scope FROM public.get_app_visible_pools()),
+      live_groups AS MATERIALIZED (SELECT public.statistics_group_keys() AS scope)
+      DELETE FROM public.statistics_jobs j WHERE (j.lease_until IS NULL OR j.lease_until < now()) AND (
+        (j.scope_key LIKE 'pool:%' AND NOT EXISTS (SELECT 1 FROM live_pools p WHERE p.scope = j.scope_key))
+        OR (j.scope_key LIKE 'group:%' AND NOT EXISTS (SELECT 1 FROM live_groups g WHERE g.scope = j.scope_key))
+        OR (j.scope_key LIKE 'owner:%' AND NOT EXISTS (SELECT 1 FROM public.profiles p WHERE 'owner:' || p.id = j.scope_key))
+      );
+      DELETE FROM public.statistics_snapshots s WHERE NOT EXISTS (SELECT 1 FROM public.statistics_jobs j WHERE j.scope_key = s.scope_key);
+      UPDATE public.statistics_jobs SET next_refresh_at = now() + make_interval(mins => refresh_minutes)
+      WHERE revision = published_revision AND scope_key <> 'global_summary' AND next_refresh_at <= now()
+        AND (lease_until IS NULL OR lease_until < now());
+      RETURN true;
+    END IF;
+  END IF;
+  RETURN false;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.run_statistics_worker_maintenance() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.run_statistics_worker_maintenance() TO service_role;
+
+CREATE OR REPLACE FUNCTION public.claim_statistics_job(p_lease uuid) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+DECLARE
+  cadence integer;
+  job public.statistics_jobs;
+BEGIN
+  SELECT refresh_minutes INTO cadence FROM public.statistics_worker_maintenance WHERE singleton;
+
+  SELECT * INTO job FROM public.statistics_jobs j
+  WHERE (revision <> published_revision OR scope_key = 'global_summary')
+    AND (computed_at IS NULL OR next_refresh_at <= now())
+    AND (lease_until IS NULL OR lease_until < now()) AND (retry_at IS NULL OR retry_at <= now())
+  ORDER BY next_refresh_at,
+    CASE WHEN scope_key LIKE 'owner:%' THEN 2 WHEN scope_key LIKE 'pool:%' OR scope_key LIKE 'group:%' THEN 1 ELSE 0 END,
+    scope_key
+  FOR UPDATE SKIP LOCKED LIMIT 1;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  IF job.scope_key LIKE 'owner:%' AND cadence = 15 THEN cadence := 5; END IF;
+  UPDATE public.statistics_jobs SET lease_id = p_lease, lease_until = now() + interval '5 minutes', refresh_minutes = cadence
+  WHERE scope_key = job.scope_key;
+  RETURN jsonb_build_object('scopeKey', job.scope_key, 'revision', job.revision, 'refreshMinutes', cadence);
+END;
+$$;
+
+COMMIT;
+-- <<< END MIGRATION: active/2026112908_timed_statistics_maintenance.sql
+
+-- >>> BEGIN MIGRATION: active/2026112909_merge_ops_automation_schedule.sql
+BEGIN;
+
+CREATE FUNCTION public.merge_ops_automation_schedule(p_operator_id uuid, p_patch jsonb)
+RETURNS public.site_config
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public
+AS $$
+DECLARE
+  saved public.site_config;
+BEGIN
+  INSERT INTO public.site_config AS config (key, value, label, category, updated_by)
+  VALUES ('ops_automation_schedule_config', p_patch::text, '运营自动化执行时机', 'automation', p_operator_id)
+  ON CONFLICT (key) DO UPDATE SET
+    value = (
+      (config.value::jsonb - 'jobs') || (p_patch - 'jobs') || jsonb_build_object(
+        'jobs', coalesce(config.value::jsonb->'jobs', '{}'::jsonb) || coalesce(p_patch->'jobs', '{}'::jsonb)
+      )
+    )::text,
+    updated_at = now(),
+    updated_by = p_operator_id
+  RETURNING * INTO saved;
+  RETURN saved;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.merge_ops_automation_schedule(uuid, jsonb) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.merge_ops_automation_schedule(uuid, jsonb) TO service_role;
+
+COMMIT;
+-- <<< END MIGRATION: active/2026112909_merge_ops_automation_schedule.sql
+
+-- >>> BEGIN MIGRATION: active/2026112910_public_shared_pool_catalog.sql
+-- pool_id is unique. Creator attribution and the edit lock do not limit public reads.
+CREATE OR REPLACE FUNCTION public.get_app_visible_pools()
+RETURNS TABLE (
+  pool_id text, name text, name_en text, type text, extra_subtype text,
+  extra_rule_profile text, extra_series_key text, extra_series_phase integer,
+  locked boolean, is_limited_weapon boolean, created_at timestamptz, updated_at timestamptz,
+  up_character text, description text, banner_url text, start_time timestamptz,
+  end_time timestamptz, featured_characters text[], roster_status text
+)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public AS $$
+  SELECT p.pool_id, p.name, p.name_en, p.type, p.extra_subtype,
+    p.extra_rule_profile, p.extra_series_key, p.extra_series_phase,
+    p.locked, p.is_limited_weapon, p.created_at, p.updated_at,
+    p.up_character, p.description, p.banner_url, p.start_time,
+    p.end_time, p.featured_characters, p.roster_status
+  FROM public.pools p
+  ORDER BY coalesce(p.start_time, p.created_at, p.updated_at, to_timestamp(0)) DESC, p.pool_id;
+$$;
+-- <<< END MIGRATION: active/2026112910_public_shared_pool_catalog.sql
+
+-- >>> BEGIN MIGRATION: active/2026112911_match_staged_official_file_history.sql
+BEGIN;
+
+CREATE INDEX history_weak_sequence_candidates ON public.history
+  (user_id, game_uid, server_scope, pool_id, timestamp, rarity)
+  WHERE seq_id IS NULL OR seq_id ~ '^(endgacha|xlsx):';
+
+-- Assign an official identity to a compatible existing file row. The original
+-- staged UPSERT then writes its complete payload to the same physical record.
+CREATE FUNCTION public.match_staged_official_file_history(p_owner uuid, p_history jsonb)
+RETURNS void LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public AS $$
+DECLARE
+  incoming record;
+  candidate bigint;
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended(p_owner::text, 8612));
+  IF NOT EXISTS (SELECT 1 FROM public.history WHERE user_id = p_owner
+    AND (seq_id IS NULL OR seq_id ~ '^(endgacha|xlsx):')) THEN RETURN; END IF;
+
+  FOR incoming IN
+    SELECT r.*, coalesce(nullif(btrim(r.server_id), ''), 'legacy') AS scope
+    FROM jsonb_to_recordset(p_history) r(game_uid text, server_id text, region text, pool_id text, seq_id text,
+      timestamp timestamptz, rarity integer, character_id text, character_name text, item_name text,
+      is_free boolean, is_info_book boolean, special_type text)
+    WHERE r.special_type IS DISTINCT FROM 'gift' AND r.seq_id IS NOT NULL AND r.seq_id !~ '^(endgacha|xlsx):'
+      AND NOT EXISTS (SELECT 1 FROM public.history h WHERE h.user_id = p_owner AND h.game_uid = r.game_uid
+        AND h.server_scope = coalesce(nullif(btrim(r.server_id), ''), 'legacy') AND h.pool_id = r.pool_id AND h.seq_id = r.seq_id)
+    ORDER BY r.game_uid, r.server_id, r.pool_id, r.seq_id
+  LOOP
+    SELECT h.id INTO candidate FROM public.history h WHERE h.user_id = p_owner AND h.game_uid = incoming.game_uid
+      AND h.server_scope = incoming.scope AND h.pool_id = incoming.pool_id
+      AND (incoming.scope <> 'legacy' OR coalesce(h.region, '') = coalesce(incoming.region, ''))
+      AND (h.seq_id IS NULL OR h.seq_id ~ '^(endgacha|xlsx):')
+      AND h.timestamp = incoming.timestamp AND h.rarity = incoming.rarity
+      AND CASE WHEN h.character_id IS NOT NULL AND incoming.character_id IS NOT NULL THEN h.character_id = incoming.character_id
+        ELSE coalesce(h.character_name, h.item_name) = coalesce(incoming.character_name, incoming.item_name) END
+      AND (NOT h.import_free_status_known OR (h.is_free IS TRUE) = (incoming.is_free IS TRUE))
+      AND (h.is_info_book IS TRUE) = (incoming.is_info_book IS TRUE)
+      AND h.special_type IS DISTINCT FROM 'gift'
+      AND (h.special_type IS NOT DISTINCT FROM incoming.special_type OR (h.special_type IS NULL AND
+        (h.seq_id LIKE 'endgacha:%' OR h.record_id LIKE 'endgacha:%' OR h.batch_id LIKE 'endgacha:%')))
+    ORDER BY h.import_free_status_known DESC, (h.special_type IS NOT DISTINCT FROM incoming.special_type) DESC, h.id
+    LIMIT 1 FOR UPDATE;
+    IF FOUND THEN
+      UPDATE public.history SET seq_id = incoming.seq_id WHERE id = candidate;
+    END IF;
+  END LOOP;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.match_staged_official_file_history(uuid,jsonb) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.match_staged_official_file_history(uuid,jsonb) TO service_role;
+
+-- Preserve the installed staging, credential, pool-version and task receipt guards.
+DO $$
+DECLARE
+  definition text := pg_get_functiondef('public.commit_official_import_records(uuid,uuid,jsonb,jsonb)'::regprocedure);
+  pool_guard text := '  IF EXISTS (' || chr(10) || '    SELECT 1 FROM jsonb_array_elements(v_pools) AS candidate(value)';
+  free_update text := 'is_free = EXCLUDED.is_free,';
+BEGIN
+  definition := replace(definition, chr(13), '');
+  IF strpos(definition, pool_guard) = 0 OR strpos(definition, free_update) = 0 THEN
+    RAISE EXCEPTION 'Unrecognized official import commit definition';
+  END IF;
+  definition := replace(definition, pool_guard,
+    '  PERFORM public.match_staged_official_file_history(p_user_id, v_history);' || chr(10) || pool_guard);
+  EXECUTE replace(definition, free_update, free_update || ' import_free_status_known = true,');
+END;
+$$;
+COMMIT;
+-- <<< END MIGRATION: active/2026112911_match_staged_official_file_history.sql
 

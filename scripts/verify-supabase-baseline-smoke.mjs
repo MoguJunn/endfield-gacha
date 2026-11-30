@@ -2,6 +2,8 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
+import assert from 'node:assert/strict';
+import { PERSONAL_ANALYSIS_SCHEMA_VERSION } from '../shared/personalAnalysisVersion.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -87,6 +89,7 @@ END $$;
 
 CREATE SCHEMA IF NOT EXISTS auth;
 CREATE SCHEMA IF NOT EXISTS storage;
+GRANT USAGE ON SCHEMA auth TO anon, authenticated, service_role;
 
 CREATE TABLE IF NOT EXISTS auth.users (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -94,7 +97,12 @@ CREATE TABLE IF NOT EXISTS auth.users (
   email_confirmed_at TIMESTAMPTZ,
   encrypted_password TEXT,
   raw_app_meta_data JSONB DEFAULT '{}'::jsonb,
-  raw_user_meta_data JSONB DEFAULT '{}'::jsonb
+  raw_user_meta_data JSONB DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ DEFAULT now(),
+  updated_at TIMESTAMPTZ DEFAULT now(),
+  last_sign_in_at TIMESTAMPTZ,
+  deleted_at TIMESTAMPTZ,
+  is_sso_user BOOLEAN DEFAULT false
 );
 
 CREATE TABLE IF NOT EXISTS auth.sessions (
@@ -120,7 +128,8 @@ RETURNS UUID
 LANGUAGE sql
 STABLE
 AS $$
-  SELECT NULL::UUID
+  SELECT COALESCE(NULLIF(current_setting('request.jwt.claim.sub', TRUE), ''),
+    NULLIF(current_setting('request.jwt.claims', TRUE), '')::JSONB ->> 'sub')::UUID
 $$;
 
 -- Mirror the real Supabase helper: the role comes from the request JWT claim,
@@ -227,8 +236,7 @@ VALUES
   ('00000000-0000-0000-0000-000000000001', 'weapon-013', 'weapon_pool', 4, false, '武器填充13'),
   ('00000000-0000-0000-0000-000000000001', 'weapon-014', 'weapon_pool', 4, false, '武器填充14'),
   ('00000000-0000-0000-0000-000000000001', 'weapon-015', 'weapon_pool', 4, false, '武器填充15'),
-  ('00000000-0000-0000-0000-000000000001', 'weapon-016', 'weapon_pool', 6, false, '目标武器')
-ON CONFLICT (user_id, record_id) DO NOTHING;
+  ('00000000-0000-0000-0000-000000000001', 'weapon-016', 'weapon_pool', 6, false, '目标武器');
 
 SELECT 'limited_avg_target=' || COALESCE(((public.get_global_stats())::jsonb -> 'byType' -> 'limited' ->> 'avgPityTarget'), 'null');
 SELECT 'weapon_avg_target=' || COALESCE(((public.get_global_stats())::jsonb -> 'byType' -> 'weapon' ->> 'avgPityTarget'), 'null');
@@ -594,10 +602,23 @@ BEGIN
   FROM public.personal_analysis_owner_state
   WHERE user_id = v_user_id;
 
+  IF public.publish_personal_analysis_owner_snapshot(v_user_id, v_owner_revision,
+    ${PERSONAL_ANALYSIS_SCHEMA_VERSION}, '{}', gen_random_uuid()) IS DISTINCT FROM false
+    OR NOT EXISTS (SELECT 1 FROM public.personal_analysis_owner_state WHERE user_id = v_user_id AND lease_id = v_lease_id) THEN
+    RAISE EXCEPTION 'A stale personal worker changed another worker lease';
+  END IF;
+  IF public.publish_personal_analysis_owner_snapshot(v_user_id, v_owner_revision,
+    ${PERSONAL_ANALYSIS_SCHEMA_VERSION} - 1, '{}', v_lease_id) IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'A personal worker published an obsolete schema';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.personal_analysis_owner_state WHERE user_id = v_user_id AND lease_id IS NOT NULL) THEN
+    RAISE EXCEPTION 'A version mismatch retained its lease';
+  END IF;
+  PERFORM public.claim_personal_analysis_jobs(v_lease_id, 50, 180);
   SELECT public.publish_personal_analysis_owner_snapshot(
     v_user_id,
     v_owner_revision,
-    2,
+    ${PERSONAL_ANALYSIS_SCHEMA_VERSION},
     jsonb_build_object(
       'defaultAccountKey', 'revision-game::server:1',
       'accounts', jsonb_build_array(jsonb_build_object(
@@ -625,7 +646,7 @@ BEGIN
     'revision-game',
     '1',
     v_scope_revision,
-    2,
+    ${PERSONAL_ANALYSIS_SCHEMA_VERSION},
     jsonb_build_array(jsonb_build_object(
       'scopeKey', 'revision-game::server:1',
       'payload', jsonb_build_object(
@@ -693,7 +714,7 @@ BEGIN
     'revision-game',
     '2',
     v_scope_revision,
-    2,
+    ${PERSONAL_ANALYSIS_SCHEMA_VERSION},
     jsonb_build_array(jsonb_build_object(
       'scopeKey', 'revision-game::server:2',
       'payload', jsonb_build_object('selector', jsonb_build_object('totalPulls', 1))
@@ -969,6 +990,9 @@ BEGIN
     'fixture-access-key-hash-1',
     '{"newRecords":1}'::JSONB
   );
+  INSERT INTO public.official_import_staged_records (task_id, ordinal, normalized_record)
+  VALUES ('00000000-0000-0000-0000-000000000101', 0,
+    '{"history":{"game_uid":"rpc-game-1","server_id":"1","pool_id":"rpc_pool","seq_id":"rpc-seq-1"}}');
 
   SELECT public.commit_official_import_records(
     '00000000-0000-0000-0000-000000000101',
@@ -1063,6 +1087,9 @@ BEGIN
     'fixture-access-key-hash-2',
     '{"newRecords":1}'::JSONB
   );
+  INSERT INTO public.official_import_staged_records (task_id, ordinal, normalized_record)
+  VALUES ('00000000-0000-0000-0000-000000000102', 0,
+    '{"history":{"game_uid":"rpc-game-1","server_id":"1","pool_id":"rpc_pool","seq_id":"rpc-seq-1"}}');
 
   PERFORM public.commit_official_import_records(
     '00000000-0000-0000-0000-000000000102',
@@ -1734,16 +1761,21 @@ SELECT 'reconstruction_promotion_contract=ok';
 
 async function main() {
   const historyPeriodOnly = process.argv.includes('--history-pool-version');
+  const auditRepairOnly = process.argv.includes('--audit-repair');
+  const upgrade = auditRepairOnly && process.argv.includes('--upgrade');
   let baselineSql = await readFile(baselinePath, 'utf8');
+  const repairMarker = '-- >>> BEGIN MIGRATION: active/2026112901_admin_user_history_pools.sql';
+  const repairStart = baselineSql.indexOf(repairMarker);
+  if (auditRepairOnly && repairStart === -1) throw new Error('Regenerate the baseline before running the audit repair checks.');
+  const repairSql = upgrade ? baselineSql.slice(repairStart) : '';
+  if (upgrade) baselineSql = baselineSql.slice(0, repairStart);
   if (historyPeriodOnly) {
-    // Lottery migrations depend on a separate schema not shipped in this baseline.
-    // Keep the real history schema through 189 plus the period and rerun promotion
-    // migrations under test; nothing below depends on 190-193.
+    // Exercise the historical schema through 189 plus the period and rerun fixes.
     baselineSql = baselineSql.replace(
       /-- >>> BEGIN MIGRATION: ([^\n]+)\n[\s\S]*?-- <<< END MIGRATION: \1/g,
       (block, name) => {
         const number = Number(path.basename(name).match(/^\d+/)?.[0]);
-        return number >= 190 && ![194, 195, 196, 197, 198].includes(number) ? '' : block;
+        return name.startsWith('open-lottery/') || (number >= 190 && ![194, 195, 196, 197, 198].includes(number)) ? '' : block;
       }
     );
   }
@@ -1782,6 +1814,208 @@ async function main() {
       ['exec', '-i', containerName, 'psql', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres', '-d', databaseName],
       { input: baselineSql }
     );
+
+    if (auditRepairOnly) {
+      const testSql = await readFile(path.join(projectRoot, 'supabase', 'tests', 'four-round-audit-repairs.sql'), 'utf8');
+      const populatedUpgrade = upgrade ? `
+        INSERT INTO auth.users(id,email) VALUES ('00000000-0000-0000-0000-000000000211','upgrade@example.test');
+        INSERT INTO public.pools(user_id,pool_id,name,type) VALUES ('00000000-0000-0000-0000-000000000211','upgrade_pool','Legacy catalog','limited');
+        INSERT INTO public.history(user_id,record_id,game_uid,seq_id,server_id,pool_id,rarity,timestamp)
+          VALUES ('00000000-0000-0000-0000-000000000211','legacy-source','old-game','4','1','upgrade_pool',6,'2026-01-01');
+        CREATE TEMP TABLE prior_upgrade AS SELECT h.id, s.history_revision FROM public.history h JOIN public.personal_analysis_owner_state s USING(user_id) WHERE h.record_id='legacy-source';
+        ${repairSql}
+        DO $$ BEGIN
+          IF NOT EXISTS (SELECT 1 FROM prior_upgrade old JOIN public.history h ON h.id=old.id
+            JOIN public.personal_analysis_owner_state s USING(user_id)
+            WHERE h.record_id='legacy-source' AND h.seq_id='4' AND h.import_free_status_known AND NOT h.target_status_explicit
+              AND s.analysis_schema_version=${PERSONAL_ANALYSIS_SCHEMA_VERSION} AND s.history_revision>old.history_revision) THEN
+            RAISE EXCEPTION 'Populated upgrade lost a physical history identity or did not queue its analysis'; END IF;
+          DELETE FROM auth.users WHERE id='00000000-0000-0000-0000-000000000211';
+          IF NOT EXISTS(SELECT 1 FROM public.get_app_visible_pools() WHERE pool_id='upgrade_pool') THEN RAISE EXCEPTION 'Legacy shared catalog disappeared'; END IF;
+        END $$;` : '';
+      const result = await run('docker',
+        ['exec', '-i', containerName, 'psql', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres', '-d', databaseName],
+        { input: `${populatedUpgrade}\n${testSql}` }
+      );
+      console.log(result.stdout.trim());
+      console.log(`Audit repair SQL checks (${upgrade ? 'upgrade' : 'fresh install'}): OK`);
+      if (process.argv.includes('--audit-trends')) {
+        const legacySql = await readFile(path.join(projectRoot, 'supabase', 'migrations', '118_add_public_pool_trend_cache.sql'), 'utf8');
+        const currentSql = await readFile(path.join(projectRoot, 'supabase', 'migrations', '2026112907_publish_public_trend_cache.sql'), 'utf8');
+        const oldQuery = legacySql.slice(legacySql.indexOf('  WITH paid_history'), legacySql.indexOf('  GET DIAGNOSTICS v_refreshed_count'))
+          .replace('FROM public.history AS h', 'FROM public.statistics_history AS h')
+          .replace(/INSERT INTO public\.public_pool_trend_cache \([\s\S]*?\)\s*SELECT/, 'SELECT')
+          .replace(/,\s*v_updated_at\s+FROM metric_rows/, ' AS source_version FROM metric_rows');
+        const newQuery = currentSql.slice(currentSql.indexOf('  WITH daily'), currentSql.indexOf('  -- Row-level writes'));
+        const fixtureSql = `
+          SET work_mem = '16MB';
+          SET TIME ZONE 'Asia/Shanghai';
+          SET session_replication_role = replica;
+          INSERT INTO public.history (user_id, record_id, game_uid, server_id, pool_id, seq_id, timestamp, rarity, is_standard, is_free, is_new)
+          SELECT '00000000-0000-0000-0000-000000000123', seq::text, 'fixture', '1',
+                 'special_fixture_' || (seq % 46), seq::text,
+                 '2026-01-01T15:30:00Z'::timestamptz + (seq % 360) * interval '5 hours',
+                 CASE WHEN seq % 50 = 0 THEN 6 WHEN seq % 10 = 0 THEN 5 ELSE 4 END, false, false, false
+          FROM generate_series(1, 160000) seq;
+          SET session_replication_role = origin;
+        `;
+        const compare = [40000, 160000].map(rows => {
+          const restrict = query => query.replace('WHERE h.pool_id IS NOT NULL', `WHERE h.record_id::bigint <= ${rows} AND h.pool_id IS NOT NULL`);
+          return `
+            SELECT 'rows=${rows}' AS fixture;
+            EXPLAIN (ANALYZE, BUFFERS, SUMMARY) CREATE TEMP TABLE old_trend AS ${restrict(oldQuery)}
+            EXPLAIN (ANALYZE, BUFFERS, SUMMARY) CREATE TEMP TABLE new_trend AS ${restrict(newQuery)}
+            DO $$ BEGIN
+              IF EXISTS ((SELECT * FROM old_trend EXCEPT ALL SELECT * FROM new_trend)
+                UNION ALL (SELECT * FROM new_trend EXCEPT ALL SELECT * FROM old_trend)) THEN
+                RAISE EXCEPTION 'Trend metric or source version mismatch at ${rows} rows';
+              END IF;
+            END $$;
+            SELECT count(*) AS matching_buckets FROM new_trend;
+            DROP TABLE old_trend, new_trend;
+          `;
+        }).join('\n');
+        const benchmark = await run('docker', ['exec', '-i', containerName, 'psql', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres'],
+          { input: fixtureSql + compare });
+        for (const line of benchmark.stdout.split('\n')) {
+          if (/^\s*(rows=|Buffers:.*temp |Execution Time:|matching_buckets|\d+\s*$)/.test(line)) console.log(line.trim());
+        }
+
+        const psql = input => run('docker', ['exec', '-i', containerName, 'psql', '-A', '-t', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres'], { input });
+        const readBucketCount = `SET statement_timeout = '1500ms'; SELECT count(*) FROM public.public_pool_trend_cache;`;
+        const readCount = async () => Number((await psql(readBucketCount)).stdout.trim().split(/\r?\n/).at(-1));
+        await psql(`INSERT INTO public.public_pool_trend_cache (metric, granularity, period_start, pool_type, pool_id, value, source_version)
+          VALUES ('pulls', 'day', DATE '2025-01-01', 'all', 'all', 20, 'previous-generation');`);
+        const before = await readCount();
+        const publish = psql(`SET application_name = 'audit_trend_publish'; BEGIN;
+          SELECT public.refresh_public_pool_trend_cache(); SELECT pg_sleep(5); COMMIT;`);
+        try {
+          let active = false;
+          for (let attempt = 0; attempt < 12 && !active; attempt++) {
+            const status = await psql(`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name = 'audit_trend_publish' AND wait_event = 'PgSleep');`);
+            active = status.stdout.trim() === 't';
+          }
+          if (!active || await readCount() !== before) throw new Error('Concurrent trend reader did not observe the prior publication.');
+          await assert.rejects(psql(`\\set VERBOSITY verbose
+            SET statement_timeout = '100ms'; SELECT public.refresh_public_pool_trend_cache();`), /57014:.*statement timeout/);
+          if (await readCount() !== before) throw new Error('A timed-out contender changed the published cache.');
+          console.log('A 100 ms caller deadline canceled a concurrent trend refresh and preserved the readable generation.');
+        } finally {
+          await publish;
+        }
+        const after = await readCount();
+        if (after <= before) throw new Error('Committed publication did not replace the previous generation.');
+        await psql(`BEGIN;
+          CREATE FUNCTION pg_temp.reject_trend_insert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+            RAISE EXCEPTION USING ERRCODE = 'check_violation', MESSAGE = 'synthetic trend insert failure';
+          END $$;
+          CREATE TRIGGER audit_trend_insert_failure BEFORE INSERT ON public.public_pool_trend_cache
+          FOR EACH STATEMENT EXECUTE FUNCTION pg_temp.reject_trend_insert();
+          DO $$ BEGIN
+            BEGIN
+              PERFORM public.refresh_public_pool_trend_cache();
+              RAISE EXCEPTION 'Expected trend publication failure';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+            IF (SELECT count(*) FROM public.public_pool_trend_cache) <> ${after} THEN
+              RAISE EXCEPTION 'Trend cache changed after a failed publish';
+            END IF;
+          END $$;
+          ROLLBACK;`);
+        console.log(`Concurrent read and failed publication rollback: OK (${before} → ${after} rows)`);
+
+        await psql(`UPDATE public.statistics_jobs SET next_refresh_at = now() + interval '1 day', computed_at = now();
+          INSERT INTO public.statistics_jobs (scope_key, next_refresh_at) VALUES ('audit_lease_first', '-infinity'), ('audit_lease_second', '-infinity');
+          INSERT INTO public.statistics_snapshots (scope_key, schema_version, payload, computed_at, source_revision)
+          VALUES ('audit_lease_first', 'audit', '{"complete":true}', now(), 0);`);
+        const firstLease = '00000000-0000-0000-0000-000000000001';
+        const secondLease = '00000000-0000-0000-0000-000000000002';
+        const firstClaim = psql(`SET application_name = 'audit_first_claim'; BEGIN;
+          SELECT public.claim_statistics_job('${firstLease}')->>'scopeKey'; SELECT pg_sleep(5); COMMIT;`);
+        try {
+          let claimed = false;
+          for (let attempt = 0; attempt < 12 && !claimed; attempt++) {
+            const status = await psql(`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name = 'audit_first_claim' AND wait_event = 'PgSleep');`);
+            claimed = status.stdout.trim() === 't';
+          }
+          const second = await psql(`SET statement_timeout = '1500ms'; SELECT public.claim_statistics_job('${secondLease}')->>'scopeKey';`);
+          if (!claimed || !second.stdout.includes('audit_lease_second')) throw new Error('Worker claim did not skip the locked job.');
+        } finally {
+          if (!(await firstClaim).stdout.includes('audit_lease_first')) throw new Error('First Worker did not receive the seeded job.');
+        }
+        await psql(`DO $$ BEGIN
+          UPDATE public.statistics_jobs SET revision = revision + 1 WHERE scope_key = 'audit_lease_first';
+          IF public.publish_statistics_snapshot('audit_lease_first', 1, '${firstLease}', '{"complete":false}', 'audit')
+            OR NOT EXISTS (SELECT 1 FROM public.statistics_snapshots WHERE scope_key = 'audit_lease_first' AND source_revision = 0) THEN
+            RAISE EXCEPTION 'A stale Worker publication replaced the previous snapshot';
+          END IF;
+          PERFORM public.fail_statistics_job('audit_lease_second', '${secondLease}');
+          IF NOT EXISTS (SELECT 1 FROM public.statistics_jobs WHERE scope_key = 'audit_lease_second'
+            AND lease_id IS NULL AND retry_at > now() AND failure_count = 1) THEN
+            RAISE EXCEPTION 'Worker failure did not release the lease and set retry';
+          END IF;
+        END $$;`);
+        console.log('Worker concurrent claims, stale publication, and retry lease: OK');
+
+        const actor = '00000000-0000-0000-0000-000000000124';
+        const pool = 'special_audit_roster';
+        const version = '2026-01-01T00:00:00Z';
+        await psql(`INSERT INTO auth.users (id, email) VALUES ('${actor}', 'audit-catalog@example.test');
+          INSERT INTO public.characters (id, name, rarity, type) VALUES
+            ('audit_roster_first', 'Fixture first', 6, 'character'), ('audit_roster_second', 'Fixture second', 6, 'character');
+          INSERT INTO public.pools (user_id, pool_id, name, type, updated_at)
+            VALUES ('${actor}', '${pool}', 'Fixture pool', 'limited', '${version}');`);
+        const saveRoster = character => `SELECT public.save_pool_catalog_checked('${pool}', '{"name":"Fixture pool","type":"limited"}', '{"roster_status":"complete"}', '[]',
+          '[{"character_id":"${character}","is_up":true}]', '${actor}', '${version}');`;
+        const firstSave = psql(`SET application_name = 'audit_catalog_first';
+          SET request.jwt.claim.role = 'service_role'; BEGIN; ${saveRoster('audit_roster_first')}
+          SELECT pg_sleep(5); COMMIT;`).then(() => null, error => error);
+        try {
+          let firstActive = false;
+          for (let attempt = 0; attempt < 12 && !firstActive; attempt++) {
+            const status = await psql(`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name = 'audit_catalog_first' AND wait_event = 'PgSleep');`);
+            firstActive = status.stdout.trim() === 't';
+          }
+          if (!firstActive) throw new Error('First catalog update did not hold its transaction open.');
+          await psql(`SET request.jwt.claim.role = 'service_role'; SET lock_timeout = '10s'; DO $$ BEGIN
+            BEGIN ${saveRoster('audit_roster_second').replace('SELECT', 'PERFORM')}
+              RAISE EXCEPTION 'A stale catalog write replaced another administrator’s roster';
+            EXCEPTION WHEN serialization_failure THEN NULL;
+            END;
+          END $$;`);
+        } finally {
+          const error = await firstSave;
+          if (error) throw error;
+        }
+        await psql(`SET request.jwt.claim.role = 'service_role'; BEGIN;
+          CREATE FUNCTION pg_temp.reject_pool_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+            RAISE EXCEPTION USING ERRCODE = 'check_violation', MESSAGE = 'synthetic pool delete failure';
+          END $$;
+          CREATE TRIGGER audit_pool_delete_failure BEFORE DELETE ON public.pools
+            FOR EACH ROW WHEN (OLD.pool_id = '${pool}') EXECUTE FUNCTION pg_temp.reject_pool_delete();
+          DO $$ BEGIN
+            BEGIN
+              PERFORM public.delete_pool_catalog_checked('${pool}', (SELECT updated_at FROM public.pools WHERE pool_id = '${pool}'));
+              RAISE EXCEPTION 'Expected catalog deletion failure';
+            EXCEPTION WHEN check_violation THEN NULL;
+            END;
+            IF (SELECT array_agg(character_id) FROM public.pool_characters WHERE pool_id = '${pool}') IS DISTINCT FROM ARRAY['audit_roster_first'] THEN
+              RAISE EXCEPTION 'The roster changed after a stale save or failed delete';
+            END IF;
+          END $$; ROLLBACK;`);
+        console.log('Catalog concurrent saves and roster rollback on failed delete: OK');
+        const importRows = [1, 2].map(n => ({ record_id: `audit-${n}`, game_uid: 'concurrent-file',
+          server_id: '1', pool_id: pool, seq_id: String(n), timestamp: version, rarity: 4, item_name: 'Fixture' }));
+        const saveFile = `SELECT public.save_file_history_rows('${actor}', '${JSON.stringify(importRows)}', gen_random_uuid(), 0);`;
+        const receipts = await Promise.all([psql(`BEGIN; ${saveFile} SELECT pg_sleep(1); COMMIT;`), psql(saveFile)]);
+        const counts = receipts.map(({ stdout }) => JSON.parse(stdout.split('\n').find(line => line.startsWith('{'))));
+        const stored = await psql(`SELECT count(*) FROM public.history WHERE user_id='${actor}' AND game_uid='concurrent-file';`);
+        if (counts.reduce((n,r)=>n+r.inserted,0) !== 2 || counts.reduce((n,r)=>n+r.existing,0) !== 2
+          || counts.some(r => r.conflicts !== 0) || stored.stdout.trim() !== '2') throw new Error('Concurrent imports produced incorrect receipts or history count.');
+        console.log('Two independent file imports, four receipt entries, two persisted rows: OK');
+      }
+      return;
+    }
 
     if (historyPeriodOnly) {
       const periodSql = await readFile(path.join(projectRoot, 'supabase', 'tests', 'history-pool-version.sql'), 'utf8');

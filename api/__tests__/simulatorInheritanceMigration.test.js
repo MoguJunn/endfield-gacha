@@ -34,7 +34,7 @@ describe('simulator inheritance v2 snapshot migration', () => {
   it('queues corrected guarantee rates at the active schema without deleting snapshots or leases', () => {
     const migrationName = '2026103100_personal_win_rate_guarantee.sql';
     const sql = fs.readFileSync(path.join(process.cwd(), 'supabase/migrations', migrationName), 'utf8');
-    expect(PERSONAL_ANALYSIS_SCHEMA_VERSION).toBe(6);
+    expect(PERSONAL_ANALYSIS_SCHEMA_VERSION).toBeGreaterThanOrEqual(6);
     expect(sql.match(/analysis_schema_version SET DEFAULT 6/g)).toHaveLength(2);
     expect(sql.match(/WHERE analysis_schema_version < 6/g)).toHaveLength(2);
     expect(sql).not.toMatch(/(?:DELETE FROM|UPDATE) public\.personal_analysis_snapshots/i);

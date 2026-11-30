@@ -13,8 +13,10 @@ DECLARE
   v_versions INTEGER[];
 BEGIN
   INSERT INTO public.official_import_tasks (
-    id, user_id, source, import_mode, game_uid, server_id, status, access_key_hash
-  ) VALUES (v_task, v_user, 'cn', 'incremental', 'period-game', '1', 'confirming', 'period-fixture');
+    id, user_id, source, import_mode, game_uid, server_id, status, access_key_hash, summary
+  ) VALUES (v_task, v_user, 'cn', 'incremental', 'period-game', '1', 'confirming', 'period-fixture', '{"stagedRecordCount":1}');
+  INSERT INTO public.official_import_staged_records (task_id, ordinal, normalized_record)
+  VALUES (v_task, 1, jsonb_build_object('history', v_record));
 
   FOR v_invalid IN SELECT value FROM jsonb_array_elements('[0,-1,1.5,"2x",true,"",2147483648,{},[]]'::JSONB)
   LOOP
@@ -30,6 +32,10 @@ BEGIN
     OR (SELECT status FROM public.official_import_tasks WHERE id = v_task) <> 'confirming'
   THEN RAISE EXCEPTION 'invalid period changed history or task state'; END IF;
 
+  INSERT INTO public.official_import_staged_records (task_id, ordinal, normalized_record)
+  SELECT v_task, n, jsonb_build_object('history', v_record || jsonb_build_object('seq_id','period-seq-' || n))
+  FROM generate_series(2,4) n;
+  UPDATE public.official_import_tasks SET summary = '{"stagedRecordCount":4}' WHERE id = v_task;
   PERFORM public.commit_official_import_records(v_task, v_user, '[]', jsonb_build_array(
     v_record || '{"pool_version":1}',
     v_record || '{"record_id":"period-record-2","seq_id":"period-seq-2","pool_version":2}',
@@ -48,7 +54,11 @@ BEGIN
   END IF;
 
   -- A later payload without period information must not erase a known period.
-  UPDATE public.official_import_tasks SET status = 'confirming' WHERE id = v_task;
+  v_task := gen_random_uuid();
+  INSERT INTO public.official_import_tasks (id, user_id, source, import_mode, game_uid, server_id, status, access_key_hash, summary)
+  VALUES (v_task, v_user, 'cn', 'incremental', 'period-game', '1', 'confirming', 'period-repeat', '{"stagedRecordCount":1}');
+  INSERT INTO public.official_import_staged_records (task_id, ordinal, normalized_record)
+  VALUES (v_task, 1, jsonb_build_object('history', v_record));
   PERFORM public.commit_official_import_records(v_task, v_user, '[]', jsonb_build_array(v_record));
   IF (SELECT pool_version FROM public.history WHERE record_id = 'period-record' AND user_id = v_user) <> 1 THEN
     RAISE EXCEPTION 'missing period erased known value';
@@ -92,8 +102,8 @@ DECLARE
   );
 BEGIN
   INSERT INTO public.official_import_tasks (
-    id, user_id, source, import_mode, game_uid, server_id, status, access_key_hash
-  ) VALUES (v_task, v_user, 'cn', 'incremental', 'metadata-game', '1', 'confirming', 'metadata-fixture');
+    id, user_id, source, import_mode, game_uid, server_id, status, access_key_hash, summary
+  ) VALUES (v_task, v_user, 'cn', 'incremental', 'metadata-game', '1', 'confirming', 'metadata-fixture', '{"stagedRecordCount":0}');
 
   PERFORM public.commit_official_import_records(v_task, v_user, v_pools, '[]'::JSONB);
 
@@ -124,8 +134,8 @@ BEGIN
 
   -- A later import that omits the metadata must not erase what is already stored.
   INSERT INTO public.official_import_tasks (
-    id, user_id, source, import_mode, game_uid, server_id, status, access_key_hash
-  ) VALUES (v_rerun_task, v_user, 'cn', 'incremental', 'metadata-game', '1', 'confirming', 'metadata-rerun-fixture');
+    id, user_id, source, import_mode, game_uid, server_id, status, access_key_hash, summary
+  ) VALUES (v_rerun_task, v_user, 'cn', 'incremental', 'metadata-game', '1', 'confirming', 'metadata-rerun-fixture', '{"stagedRecordCount":0}');
 
   PERFORM public.commit_official_import_records(
     v_rerun_task,

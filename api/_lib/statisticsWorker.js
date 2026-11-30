@@ -65,6 +65,9 @@ export async function runStatisticsWorker(db, { maxJobs = 8, timeBudgetMs = 2400
       onProgress({ phase: 'yielded-to-personal', elapsedMs: now() - started });
       break;
     }
+    if (index === 0) {
+      await rpc(db, 'run_statistics_worker_maintenance', {});
+    }
     const lease = randomUUID();
     const job = await rpc(db, 'claim_statistics_job', { p_lease: lease });
     if (!job) break;
