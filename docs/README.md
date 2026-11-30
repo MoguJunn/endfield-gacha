@@ -4,7 +4,7 @@
 
 当前版本为 **v4.7.1 / Build 2026.11.07**，扫码导入、读取完整性与发布顺序见 [发布记录](RELEASE_4.7.1.md)。
 
-现行说明核对至 `85e1ca87`（2026-11-08）：包含 v4.7.1、手机新版首页、自托管入口、本期抽奖及登录延续。当前状态见 [项目进展](RECENT_DELIVERY_STATUS.md)；版本记录和生产执行记录保留各自当时的验证范围，不能据此推定服务实时健康。
+现行说明核对至 `a6e0a2ca`（2026-11-28），涵盖补录模板、个人垫抽、VERSION 8 日程与首页，以及本期抽奖结果。版本记录和生产执行记录保留各自的核验时点。 [项目进展](RECENT_DELIVERY_STATUS.md)
 
 ## 使用与项目进展
 
@@ -30,7 +30,7 @@
 - [认证与会话](AUTH_SECURITY_HARDENING.md)：身份归属、邮箱验证、凭据撤销与 provider 集成。
 - [浏览器认证锁](SUPABASE_AUTH_LOCK_FIX.md)：后台刷新与 SDK 升级验证。
 - [个人分析 Worker](PERSONAL_ANALYSIS_WORKER.md)、[统计快照调度](STATISTICS_SCHEDULING.md)：异步计算、部署与诊断。
-- [个人补录分析](PERSONAL_MANUAL_ANALYSIS.md)、[手动资料与全服隔离](MANUAL_DATA_STATISTICS_EXCLUSION.md)：已知量、未知量及统计资格。
+- [个人补录分析](PERSONAL_MANUAL_ANALYSIS.md)、[手动资料与全服隔离](MANUAL_DATA_STATISTICS_EXCLUSION.md)：已知量、垫抽连续性及统计资格。
 - [模拟器引擎](SIMULATOR_ENGINE.md)：统一水位、完整继承历史、增量资源、事务存档与版本迁移。
 - [卡池阵容读取](POOL_ROSTER_READS.md)：超过 1,000 条关系的完整读取、后台失败反馈与工作台接口合同。
 - [卡池保存与统计更新](POOL_CATALOG_STATISTICS_UPDATES.md)：展示字段、ID 归并、定向失效与迁移部署顺序。

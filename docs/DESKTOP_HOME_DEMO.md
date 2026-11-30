@@ -44,7 +44,9 @@
 
 版本开启倒计时只接收 `target / name / onSchedule / onAnnouncements / className`，自行维护秒级时钟。`data-version-state` 区分 `pending / upcoming / released`；主题由 `--vc-surface / --vc-text / --vc-muted / --vc-accent / --vc-line / --vc-edge / --vc-tint` 控制，宿主提供经校验的日期和名称。
 
-官方前瞻和版本导览在社区活动区独立维护。前瞻结束后显示 `VersionBriefingCard`，下一次前瞻配置生效时恢复倒计时；导览固定指向官网 `version_briefing/latest?source_from=official`。封面按中文版本名匹配官网公告，直连官方 CDN，失败时保留可用链接，奖励条件以官方说明为准。
+官方前瞻和版本导览共用社区活动区的版本页。`ACTIVE_VERSION_PREVIEW` 分别配置直播开始和卡片结束时刻。卡片提供直播间入口，到点后将倒计时切换为开播提示。卡片结束时，已打开的首页也会切回 `VersionBriefingCard`。11 月 21 日的「全新版本 & 2.0 揭幕前瞻」于北京时间 19:30 开始，卡片在官方回顾发布的 20:45 结束。倒计时由 `VersionPreviewCard.jsx` 渲染文字和数字，配套样式适配窄屏和长数字。 [官方回顾](https://www.bilibili.com/video/BV1pvyhzdER5/)
+
+导览默认链接至官网 `version_briefing/latest?source_from=official`，按中文版本名匹配官网公告封面。VERSION 8 的公告 `5970` 使用指定的 B 站官方封面与 `source_from=bilibili` 链接。即使公告流暂未返回该条，已发布记录仍可用于展示；更晚的官方导览可替换它。封面加载失败时保留文字及链接，奖励条件以官方说明为准。 [VERSION 8 官方公告](https://endfield.hypergryph.com/news/5970)
 
 ## 社区活动与双端复用
 

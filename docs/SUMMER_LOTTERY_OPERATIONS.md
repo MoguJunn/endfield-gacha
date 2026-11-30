@@ -19,7 +19,7 @@
 
 ## 当前活动与往期归档
 
-当前活动为 **`arknights-regulation-202611`**，已于北京时间 2026-11-08 14:25:39 开放。报名截至 11 月 21 日 10:59:59，11:00 起允许人工开奖，固定 drand Quicknet 第 `34142212` 轮。`prize_plan` 必须显式设为 `{"first":1,"second":0}`，遗漏 `second` 会使用旧函数默认名额。奖品、承诺、联系方式保留截止及发布验证见 [本期活动说明](REGULATION_LOTTERY_202611.md)。本期没有配置额外参与奖。
+`arknights-regulation-202611` 已于北京时间 2026-11-21 12:24:14 人工开奖，使用报名截止时发布的 drand Quicknet 第 `34142212` 轮。`prize_plan` 显式设为 `{"first":1,"second":0}`，遗漏 `second` 会使用旧函数默认名额。奖品、公开证明和联系方式保留截止见 [本期活动说明](REGULATION_LOTTERY_202611.md)。
 
 往期 `arknights-p3r-collab-2026` 和 `community-lottery` 的数据库行、报名、中奖记录和审计不得删除或覆盖。公开快照位于 `src/assets/lottery/archives/<活动 ID>.json`，由 `/lottery/archive/<活动 ID>` 只读展示。归档只包含公开参与 ID、获奖结果和随机性证明，不得加入联系方式、内部用户 ID 或后台审计明细。P3R 最终名单有人工递补，自动复算的排序项存在已知差异，不能将归档标记为全部核验通过。
 
@@ -59,10 +59,10 @@
 
 活动站 `/api/admin/prepare`、`/api/admin/draw` 必须保持 404；普通数据网关收到 `prepare` / `draw` 必须返回 `action_not_allowed`。
 
-本期精确确认词：
+本期已完成准备和开奖。以下确认词保留作历史操作记录：
 
 - 固定承诺：`PREPARE arknights-regulation-202611`（本期已完成，不重复操作）
-- 真实开奖：`DRAW arknights-regulation-202611`（仅截止且到达固定信标轮次后人工执行）
+- 真实开奖：`DRAW arknights-regulation-202611`（本期已完成）
 
 后台默认跟随服务端 `LOTTERY_CAMPAIGN_ID`，也允许显式输入活动 ID 切换查看。执行准备、开奖、兑奖授权、联系方式读取或删除前，必须核对面板“已加载”字段，不能仅依赖浏览器记忆或上一期默认值。
 
@@ -79,6 +79,8 @@
 - 移动端：`/m/lottery-contacts`
 
 专用工作台不提供用户管理、站点配置、权限管理或开奖按钮。API 先校验主站身份与 capability，数据库 RPC 再按真实 entry 所属活动校验一次；撤权与正在执行的读取 / 删除通过行锁串行化。
+
+「通知中奖」会单条显示联系方式，并以 `winner_notification`（通知中奖）为目的记录一次读取审计。兑奖人员在对应渠道手动发送通知。
 
 ## 联系方式生命周期
 
