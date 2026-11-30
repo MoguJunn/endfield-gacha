@@ -4,6 +4,13 @@ import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const firstLotteryExtension = 'active/190_add_lottery_draw_revisions.sql';
+// These local-only migrations are excluded from the public repository by .gitignore.
+const localOnlyMigrations = new Set([
+  'active/2026101404_official_import_integrity_and_statistics_scope.sql',
+  'active/2026101405_durable_backend_import_jobs.sql',
+  'active/2026101406_bound_public_statistics_refresh.sql',
+  'active/2026101407_indexed_statistics_history_pages.sql',
+]);
 
 async function listSqlFiles(directory, prefix) {
   const entries = await readdir(directory, { withFileTypes: true });
@@ -30,7 +37,7 @@ export async function loadBaselineSources() {
     listSqlFiles(path.join(root, 'supabase/migrations'), 'active'),
     listSqlFiles(path.join(root, 'node_modules/open-lottery/supabase/migrations'), 'open-lottery'),
   ]);
-  const ordered = [...archived, ...active].sort(compareMigrations);
+  const ordered = [...archived, ...active].filter(file => !localOnlyMigrations.has(file.name)).sort(compareMigrations);
   const extensionIndex = ordered.findIndex(file => file.name === firstLotteryExtension);
   if (extensionIndex < 0 || !lottery.length) throw new Error('Cannot locate the pinned lottery schema and its host extension.');
   ordered.splice(extensionIndex, 0, ...lottery.sort(compareMigrations));
