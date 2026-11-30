@@ -127,6 +127,16 @@ export function useCloudSync({ showToast }) {
         viewKey: analysisViewKey,
         locale: getAppLocale(),
       };
+      if (options.refreshPublicPools !== false) {
+        void loadLatestVisiblePools().then(latest => {
+          if (!Array.isArray(latest) || !latest.length) return;
+          const state = usePersonalDataStore.getState();
+          const next = mergePoolCollections(latest, state.publicPools);
+          state.setPublicPools(next);
+          const currentPools = usePoolStore.getState().pools;
+          setPools(state.hasSnapshot ? mergePoolCollections(next, currentPools) : next);
+        });
+      }
       const analysisRequest = loadAccountGachaAnalysis(analysisRequestOptions)
         .catch((error) => {
           if (preferredGameUid && error?.code === 'personal_analysis_account_not_found') {
@@ -138,19 +148,10 @@ export function useCloudSync({ showToast }) {
           }
           throw error;
         });
-      const shouldRefreshPublicPools = options.refreshPublicPools !== false;
-      const [latestVisiblePools, analysis] = await Promise.all([
-        shouldRefreshPublicPools ? loadLatestVisiblePools() : Promise.resolve(null),
-        analysisRequest,
-      ]);
+      const analysis = await analysisRequest;
       assertPersonalDataOwner(analysis, currentUser);
 
-      const visiblePools =
-        Array.isArray(latestVisiblePools) && latestVisiblePools.length > 0
-          ? latestVisiblePools
-          : Array.isArray(fallbackPools)
-            ? fallbackPools
-            : [];
+      const visiblePools = usePersonalDataStore.getState().publicPools || fallbackPools || [];
       const analysisPools = Array.isArray(analysis.scope?.poolManifest)
         ? analysis.scope.poolManifest
         : [];
@@ -170,7 +171,7 @@ export function useCloudSync({ showToast }) {
         warnings: analysis.warnings || [],
       });
     },
-    []
+    [setPools]
   );
 
   const refreshPersonalData = useCallback(async (targetUser = null, options = {}) => {
@@ -228,7 +229,10 @@ export function useCloudSync({ showToast }) {
           refreshPublicPools,
           checkVersion: !versionChecked && options.kind !== 'version-change',
         }),
-        apply: (snapshot) => applyCloudAnalysisToStores(snapshot, {
+        apply: (snapshot) => applyCloudAnalysisToStores({
+          ...snapshot,
+          pools: mergePoolCollections(usePersonalDataStore.getState().publicPools, snapshot.pools),
+        }, {
           setPools,
           switchPool,
           switchGameAccount,
@@ -344,7 +348,8 @@ export function useCloudSync({ showToast }) {
       }
 
       try {
-        await saveAccountGachaData({ pools: [pool] });
+        const result = await saveAccountGachaData({ pools: [pool], expectedOwnerId: user.id });
+        if (result.saved.pools !== 1) return false;
         notifySnapshotMutation(user.id);
         return true;
       } catch (error) {
@@ -357,14 +362,16 @@ export function useCloudSync({ showToast }) {
 
   // 保存历史记录到云端
   const saveHistoryToCloud = useCallback(
-    async (records) => {
+    async (records, importOptions = {}) => {
       if (!user || records.length === 0) return;
 
       try {
-        const result = await saveAccountGachaData({ history: records });
+        const result = await saveAccountGachaData({ ...importOptions, history: records, expectedOwnerId: user.id });
+        importOptions.signal?.throwIfAborted();
         notifySnapshotMutation(user.id);
         return result;
       } catch (error) {
+        importOptions.signal?.throwIfAborted();
         const errorMessage = error.message || '';
         if (errorMessage.includes('policy') || errorMessage.includes('violates row-level security')) {
           showToast(getMessage('cloudSync.error.lockedData'), 'error', getMessage('cloudSync.error.permissionTitle'));
@@ -389,7 +396,7 @@ export function useCloudSync({ showToast }) {
       if (!user) return false;
 
       try {
-        await deleteAccountGachaRecords(recordIds);
+        await deleteAccountGachaRecords(recordIds, user.id);
         notifySnapshotMutation(user.id);
         return true;
       } catch (error) {
@@ -407,7 +414,7 @@ export function useCloudSync({ showToast }) {
       if (!user) return false;
 
       try {
-        await deleteAccountGachaPoolHistory(poolId);
+        await deleteAccountGachaPoolHistory(poolId, user.id);
         notifySnapshotMutation(user.id);
         return true;
       } catch (error) {
@@ -425,7 +432,7 @@ export function useCloudSync({ showToast }) {
       if (!user) return false;
 
       try {
-        await deleteAccountGachaPool(poolId);
+        await deleteAccountGachaPool(poolId, user.id);
         notifySnapshotMutation(user.id);
         return true;
       } catch (error) {
@@ -442,7 +449,7 @@ export function useCloudSync({ showToast }) {
     if (!user) return false;
 
     try {
-      await deleteAllAccountGachaData();
+      await deleteAllAccountGachaData(user.id);
       notifySnapshotMutation(user.id);
       return true;
     } catch (error) {

@@ -41,6 +41,8 @@ export function computeWorkbenchMetrics({ entries = [], history = [], resourceHi
   const supplemental = empty();
   const seenHistory = new Set();
   const points = [];
+  const pullsByPool = new Map();
+  const countPulls = (id, count) => pullsByPool.set(String(id), (pullsByPool.get(String(id)) || 0) + count);
   for (const row of history.filter(row => scopeMatch(row, normalizedScope))) {
     const identity = `${account(row)}|${poolId(row)}|${row.seq_id ?? row.seqId ?? row.record_id ?? row.id ?? `row:${points.length}`}`;
     if (seenHistory.has(identity)) continue;
@@ -48,6 +50,7 @@ export function computeWorkbenchMetrics({ entries = [], history = [], resourceHi
     const point = { ...historyPoint(row), origin: 'history' };
     points.push(point);
     sum(confirmed, point.counts);
+    countPulls(point.poolId, point.counts.totalPulls);
   }
   const records = [];
   const seenEntries = new Set();
@@ -81,6 +84,7 @@ export function computeWorkbenchMetrics({ entries = [], history = [], resourceHi
     points.push(point);
     includedDetails.push(entry);
     sum(supplemental, point.counts);
+    countPulls(point.poolId, point.counts.totalPulls);
   }
   const ranges = records.filter(entry => ['pool-summary', 'batch-summary', 'six-star-interval'].includes(entry.kind)).map(entry => ({ entry, start: ms(entry.values.rangeStart), end: ms(entry.values.rangeEnd) }));
   const rangeResults = [];
@@ -122,7 +126,10 @@ export function computeWorkbenchMetrics({ entries = [], history = [], resourceHi
     }
     const delta = empty();
     KEYS.forEach(key => { if (has(snapshot[key])) delta[key] = snapshot[key] - existing[key]; });
-    if (v.drawMethod !== 'gift') sum(supplemental, delta);
+    if (v.drawMethod !== 'gift') {
+      sum(supplemental, delta);
+      countPulls(entry.poolId, delta.totalPulls);
+    }
     if (entry.kind === 'six-star-interval' && v.drawMethod === 'normal') intervalValues.push({ entryId: entry.entryId, pulls: v.intervalPulls });
     if (v.drawMethod === 'normal' && has(snapshot.totalPulls)) {
       const officialCovered = empty();
@@ -171,7 +178,10 @@ export function computeWorkbenchMetrics({ entries = [], history = [], resourceHi
     const delta = empty();
     for (const key of KEYS) if (has(snapshot[key])) delta[key] = Number(snapshot[key]) - existing[key];
     if (!has(snapshot.totalPulls)) delta.totalPulls = freshAcquisitions.length;
-    if (v.drawMethod !== 'gift') sum(supplemental, delta);
+    if (v.drawMethod !== 'gift') {
+      sum(supplemental, delta);
+      countPulls(entry.poolId, delta.totalPulls);
+    }
     const official = empty();
     covered.filter(point => point.origin === 'history').forEach(point => sum(official, point.counts));
     if (v.drawMethod === 'normal' && has(snapshot.totalPulls)) {
@@ -189,6 +199,7 @@ export function computeWorkbenchMetrics({ entries = [], history = [], resourceHi
       if (v.drawMethod === lane || ledgers.some(other => other.poolId === entry.poolId && other.values.drawMethod === lane)) continue;
       const acquired = (v.acquisitions || []).filter(row => row.drawMethod === lane && !points.some(point => point.poolId === String(entry.poolId) && point.drawMethod === lane && row.entityId && entityId(point) === String(row.entityId) && row.timestamp && point.timestampMs === ms(row.timestamp)));
       supplemental.totalPulls += acquired.length;
+      countPulls(entry.poolId, acquired.length);
       supplemental.fiveStarCount += acquired.filter(row => Number(row.rarity) === 5).length;
       supplemental.sixStarCount += acquired.filter(row => Number(row.rarity) === 6).length;
     }
@@ -196,7 +207,7 @@ export function computeWorkbenchMetrics({ entries = [], history = [], resourceHi
   const combined = { ...confirmed };
   sum(combined, supplemental);
   return {
-    schemaVersion: 1, confirmed, supplemental, combined, inferred,
+    schemaVersion: 1, confirmed, supplemental, combined, inferred, pullsByPool: Object.fromEntries(pullsByPool),
     eligible: { rates: denominator6 > 0, intervals: intervalValues.length > 0, time: includedDetails.length > 0 },
     rates: { sixStarRate: denominator6 > 0 ? rateNumerator6 / denominator6 : null, fiveStarRate: denominator5 > 0 ? rateNumerator5 / denominator5 : null, sixStarNumerator: rateNumerator6, sixStarDenominator: denominator6, fiveStarNumerator: rateNumerator5, fiveStarDenominator: denominator5 },
     intervals: intervalValues,

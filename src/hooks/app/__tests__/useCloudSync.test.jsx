@@ -92,7 +92,10 @@ describe('useCloudSync.loadCloudData', () => {
   it('初始化读取 analysis 并合并 poolManifest，不调用旧 records 读取', async () => {
     const { result } = renderHook(() => useCloudSync({ showToast: vi.fn() }));
 
-    const snapshot = await result.current.loadCloudData({ id: 'user-1' });
+    let snapshot;
+    await act(async () => {
+      snapshot = (await result.current.refreshPersonalData({ id: 'user-1' }, { preferredGameUid: 'account-current' })).data;
+    });
 
     expect(loadAccountGachaAnalysis).toHaveBeenCalledWith(expect.objectContaining({
       accountKey: 'account-current',
@@ -105,11 +108,27 @@ describe('useCloudSync.loadCloudData', () => {
       analysis: { availability: 'ready' },
     });
     expect(snapshot).not.toHaveProperty('history');
-    expect(snapshot.pools.map((pool) => pool.id)).toEqual([
+    expect(usePoolStore.getState().pools.map((pool) => pool.id)).toEqual([
       'snapshot-pool',
       'visible-pool',
     ]);
     expect(loadAllPoolsForCatalog).not.toHaveBeenCalled();
+  });
+
+  it('个人读取尚未返回即可看到公共目录，换号后迟到的失败不会清掉目录或新账号快照', async () => {
+    const pending = Promise.withResolvers();
+    loadAccountGachaAnalysis.mockReturnValueOnce(pending.promise);
+    useAuthStore.setState({ user: { id: 'first' }, authResolved: true });
+    const { result } = renderHook(() => useCloudSync({ showToast: vi.fn() }));
+    let first;
+    act(() => { first = result.current.refreshPersonalData({ id: 'first' }); });
+    await waitFor(() => expect(usePoolStore.getState().pools.map(p => p.id)).toContain('visible-pool'));
+    expect(usePersonalAnalysisStore.getState().scope).toBeNull();
+    act(() => useAuthStore.setState({ user: { id: 'user-1' } }));
+    await act(async () => { await result.current.refreshPersonalData({ id: 'user-1' }); });
+    await act(async () => { pending.reject(new Error('合成个人服务 503')); await first; });
+    expect(usePersonalAnalysisStore.getState().ownerId).toBe('user-1');
+    expect(usePoolStore.getState().pools.map(p => p.id)).toContain('visible-pool');
   });
 
   it('旧本地账号不存在时不带 accountKey 重试一次并恢复默认分析', async () => {
@@ -132,8 +151,9 @@ describe('useCloudSync.loadCloudData', () => {
       });
     const { result } = renderHook(() => useCloudSync({ showToast: vi.fn() }));
 
-    const snapshot = await result.current.loadCloudData({ id: 'user-1' }, {
-      preferredGameUid: 'account-removed',
+    let snapshot;
+    await act(async () => {
+      snapshot = await result.current.loadCloudData({ id: 'user-1' }, { preferredGameUid: 'account-removed' });
     });
 
     expect(loadAccountGachaAnalysis).toHaveBeenNthCalledWith(1, expect.objectContaining({
@@ -158,8 +178,10 @@ describe('useCloudSync.loadCloudData', () => {
       ] },
     });
     const { result } = renderHook(() => useCloudSync({ showToast: vi.fn() }));
-    const snapshot = await result.current.loadCloudData({ id: 'user-1' });
-    expect(snapshot.pools.map(pool => pool.id)).toEqual([character.id, weapon.id]);
+    await act(async () => {
+      await result.current.refreshPersonalData({ id: 'user-1' });
+    });
+    expect(usePoolStore.getState().pools.map(pool => pool.id)).toEqual([character.id, weapon.id]);
   });
 
   it('building poll 复用公共卡池并跳过目录网络读取', async () => {

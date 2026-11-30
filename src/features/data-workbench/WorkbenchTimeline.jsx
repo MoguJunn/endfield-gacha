@@ -66,7 +66,10 @@ export function WorkbenchEntryPreview({ entry, pools, entities }) {
 
 export default function WorkbenchTimeline({ entries, pools, entities, history = [], intervalHistory = history, showFiveStars = true, validations = [], issuesOnly = false, saved = false, renderActions, onAdd, disabled = false }) {
   const { t, locale } = useI18n();
-  const progress = useMemo(() => buildWorkbenchHistoryProgress(intervalHistory, pools), [intervalHistory, pools]);
+  const progress = useMemo(() => {
+    const visiblePoolIds = new Set([...entries, ...history].map(row => String(row.poolId ?? row.pool_id)));
+    return buildWorkbenchHistoryProgress(intervalHistory, pools, visiblePoolIds);
+  }, [entries, history, intervalHistory, pools]);
   // Keep original mutation indices while showing recent records first. A
   // summary's start is only a display position, never a draw time.
   const historical = history.filter(row => Number(row.rarity) >= 5).map(row => ({

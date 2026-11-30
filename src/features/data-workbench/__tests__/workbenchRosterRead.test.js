@@ -22,10 +22,11 @@ describe('工作台完整名单读取', () => {
     const entity = { id: 'old-up', name: '旧池六星', type: 'character', rarity: 6 };
     loadAllPoolsForCatalog.mockResolvedValue([oldPool, recentPool]);
     vi.stubGlobal('fetch', vi.fn(async url => {
-      const id = new URL(url, 'https://test.invalid').searchParams.get('poolId');
-      return ok({ success: true, data: { poolRosters: { [id]: id === oldPool.id
+      const ids = new URL(url, 'https://test.invalid').searchParams.getAll('poolId');
+      const poolRosters = Object.fromEntries(ids.map(id => [id, id === oldPool.id
         ? [{ pool_id: id, character_id: entity.id, is_up: true }]
-        : [] } } });
+        : []]));
+      return ok({ success: true, data: { poolRosters, rosterCounts: Object.fromEntries(ids.map(id => [id, poolRosters[id].length])) } });
     }));
 
     const options = { scope, pools: await loadWorkbenchCatalog([recentPool]), entities: [entity] };
@@ -41,17 +42,21 @@ describe('工作台完整名单读取', () => {
       values: { acquisitions: [{ entityId: entity.id }] } });
   });
 
-  it('逐池读取超过 1000 条的整套名单，并恢复无抽卡记录卡池的可选项', async () => {
+  it('分批读取超过 1000 条的整套名单，并复用等值目录的结果', async () => {
     const pools = Array.from({ length: 40 }, (_, index) => ({ id: `pool-${index}` }));
     const fetchImpl = vi.fn(async url => {
       const params = new URL(url, 'https://test.invalid').searchParams;
       expect(params.has('poolIds')).toBe(false);
-      const id = params.get('poolId');
-      return ok({ success: true, partial: false, data: { poolRosters: { [id]: rowsFor(id, id === 'pool-39' ? 57 : 30) } } });
+      const ids = params.getAll('poolId');
+      expect(ids.length).toBeLessThanOrEqual(30);
+      const poolRosters = Object.fromEntries(ids.map(id => [id, rowsFor(id, id === 'pool-39' ? 57 : 30)]));
+      return ok({ success: true, partial: false, data: { poolRosters,
+        rosterCounts: Object.fromEntries(ids.map(id => [id, poolRosters[id].length])) } });
     });
     vi.stubGlobal('fetch', fetchImpl);
     const result = await loadWorkbenchRosters(pools);
-    expect(fetchImpl).toHaveBeenCalledTimes(40);
+    await loadWorkbenchRosters(pools.map(pool => ({ ...pool })));
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
     expect(result.reduce((sum, pool) => sum + pool.rosterEntityIds.length, 0)).toBe(1227);
     expect(result.at(-1).rosterEntityIds).toHaveLength(57);
     expect(result.at(-1).rosterUpEntityIds).toEqual(['pool-39-0']);

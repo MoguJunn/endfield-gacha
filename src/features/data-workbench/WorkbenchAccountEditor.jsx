@@ -70,7 +70,7 @@ export default function WorkbenchAccountEditor({ ownerId, scope, pools, entities
     return [...saved, ...activeDrafts.map(entry => ({ ...entry, reviewState: 'confirmed' }))];
   }, [context.entries, supplementChanges, activeDrafts]);
   const metrics = useMemo(() => computeWorkbenchMetrics({ history: projectedHistory, entries: projectedEntries, pools, entities, scope }), [projectedHistory, projectedEntries, pools, entities, scope]);
-  const counts = useMemo(() => Object.fromEntries(pools.map(pool => [pool.id, computeWorkbenchMetrics({ history: projectedHistory.filter(row => poolIdOf(row) === String(pool.id)), entries: projectedEntries.filter(row => poolIdOf(row) === String(pool.id)), pools, entities, scope }).combined.totalPulls])), [pools, projectedHistory, projectedEntries, entities, scope]);
+  const counts = context.loaded ? metrics.pullsByPool : {};
   const selectedEntries = projectedEntries.filter(entry => String(entry.poolId) === String(selectedPoolId)).map(entry => ({ ...entry, _inferredRemaining: metrics.coverage.ledgers?.find(ledger => ledger.entryId === entry.entryId)?.inferredRemaining }));
   const selectedHistory = projectedHistory.filter(row => poolIdOf(row) === String(selectedPoolId));
   const selectedPool = pools.find(pool => pool.id === selectedPoolId);
@@ -83,11 +83,12 @@ export default function WorkbenchAccountEditor({ ownerId, scope, pools, entities
   }
   useEffect(() => {
     alive.current = true;
+    let active = true;
     loadWorkbenchContext(scope).then(next => {
-      if (!alive.current) return;
+      if (!active) return;
       setContext({ ...next, loaded: true, history: next.history.map(normalizeHistory) });
-    }).catch(failure => { if (alive.current) setError(failure.message); });
-    return () => { alive.current = false; };
+    }).catch(failure => { if (active) setError(failure.message); });
+    return () => { active = false; alive.current = false; };
     // The parent keys the complete session by owner, account and server.
   }, [scope]);
   useEffect(() => {
@@ -196,7 +197,7 @@ export default function WorkbenchAccountEditor({ ownerId, scope, pools, entities
     <main className="wb-workspace-content">
       {accountHeader}
       <div className="wb-overview" aria-label="账号数据总览">
-        {[['总抽数', metrics.combined.totalPulls], ['六星', metrics.combined.sixStarCount], ['五星', metrics.combined.fiveStarCount]].map(([label, value]) => <div key={label}><span>{label}</span><strong>{value.toLocaleString(locale)}</strong></div>)}
+        {[['总抽数', metrics.combined.totalPulls], ['六星', metrics.combined.sixStarCount], ['五星', metrics.combined.fiveStarCount]].map(([label, value]) => <div key={label}><span>{label}</span><strong>{context.loaded ? value.toLocaleString(locale) : '—'}</strong></div>)}
         {!!changeCount && <span className="wb-pending-badge">{changeCount} 项待保存</span>}
       </div>
       {storageFailed && <p className="wb-notice wb-notice--warning" role="alert">浏览器未能保存草稿，请勿关闭页面。</p>}
@@ -210,7 +211,7 @@ export default function WorkbenchAccountEditor({ ownerId, scope, pools, entities
         <button className="wb-button wb-button--primary" disabled={locked || selectedUnopened || !context.loaded || !selectedPool} onClick={() => setFlow('choose')}><PenLine size={15} /> 开始导入／修改</button>
       </div>
       {selectedUnopened && <p className="wb-notice" role="status">{workbenchPoolUnavailableMessage(selectedPool)}</p>}
-      {!context.loaded ? <div className="wb-surface p-6"><p role="status">正在读取账号已有记录…</p><button className="wb-button" onClick={() => run(reload)} disabled={busy}><RefreshCw size={14} /> 重试读取</button></div> : <>
+      {!context.loaded ? <div className="wb-surface p-6">{!error && <p role="status">正在读取账号已有记录…</p>}<button className="wb-button" onClick={() => run(reload)} disabled={busy}><RefreshCw size={14} /> 重试读取</button></div> : <>
         {!selectedEntries.length && !selectedHistory.length && <div className="wb-empty-draft"><ClipboardList size={28} /><h3>此卡池尚无记录</h3><p>可以通过问卷、截图或转换文件开始整理。</p></div>}
         <WorkbenchTimeline key={selectedPoolId} entries={selectedEntries} history={selectedHistory} intervalHistory={projectedHistory} showFiveStars={showFiveStars} pools={pools} entities={entities} validations={selectedEntries.map(entry => validateWorkbenchEntry(entry, { pools, entities }))} renderActions={entry => <button className="wb-row-edit" aria-label="编辑内容" title="点击编辑" disabled={locked || selectedUnopened} onClick={() => editEntry(entry)}><PenLine size={14} /><span>编辑</span></button>} />
         {!!selectedHistory.length && <details className="wb-history-records"><summary>查看此池全部原有明细（{selectedHistory.length} 条）</summary><div>{selectedHistory.slice(0, visibleHistory).map(row => <button key={row.id} className="wb-history-record" disabled={locked || selectedUnopened} onClick={() => setHistoryEditing(row)}><span>{row.rarity}★ {entities.find(item => String(item.id) === String(row.characterId))?.name || row.name || '身份待确认'}</span><small>{row.timestamp ? new Date(row.timestamp).toLocaleString(locale) : '时间未知'}{row._changed ? ' · 修改待保存' : ''}</small><PenLine size={13} /></button>)}</div>{selectedHistory.length > visibleHistory && <button className="wb-button" onClick={() => setVisibleHistory(count => count + 50)}>显示更多原有明细</button>}</details>}

@@ -4,6 +4,8 @@ import { fetchCompletePoolRosters } from '../../../shared/fetchCompletePoolRoste
 import { isReservedPoolTypeId } from '../../../shared/poolIdValidation.js';
 import { isWorkbenchPoolUnopened } from '../../../shared/workbenchPoolAvailability.js';
 
+const rosterCache = new Map();
+
 export const SCREENSHOT_TYPES = [
   { id: 'limited', label: '限定角色池' }, { id: 'weapon', label: '武器池' },
   { id: 'celebration', label: '附加寻访／辉光庆典' }, { id: 'standard', label: '常驻池' }, { id: 'beginner', label: '新手池' },
@@ -40,8 +42,17 @@ export function entitySelectGroups(pool, entities, { rarity } = {}) {
         avatar: entity.avatar_url || entity.avatarUrl, detail: `${entity.rarity}★` })) })).filter(group => group.options.length);
 }
 
-export async function loadWorkbenchRosters(pools) {
-  const rosters = await fetchCompletePoolRosters(pools.map(pool => pool.id), { signal: AbortSignal.timeout(30000) });
+export async function loadWorkbenchRosters(pools, { version, forceRefresh = false } = {}) {
+  const ids = pools.map(pool => String(pool.id)).sort();
+  const key = JSON.stringify([version || '', ids, pools.map(pool => [pool.id, pool.updated_at]).sort()]);
+  let request = forceRefresh ? null : rosterCache.get(key);
+  if (!request) {
+    request = fetchCompletePoolRosters(ids, { signal: AbortSignal.timeout(30000), completeBatch: true, version });
+    rosterCache.set(key, request);
+    if (rosterCache.size > 6) rosterCache.delete(rosterCache.keys().next().value);
+    request.catch(() => { if (rosterCache.get(key) === request) rosterCache.delete(key); });
+  }
+  const rosters = await request;
   return pools.map(pool => ({ ...pool, rosterEntityIds: rosters[pool.id].map(row => String(row.character_id)),
     rosterUpEntityIds: rosters[pool.id].filter(row => row.is_up).map(row => String(row.character_id)) }));
 }
@@ -56,5 +67,5 @@ export async function loadWorkbenchCatalog(accountPools, options) {
   const catalog = await loadAllPoolsForCatalog(options);
   if (!catalog.length) throw new Error('未能读取完整卡池目录，请重试。');
   const pools = mergePoolCollections(catalog, accountPools).filter(isWorkbenchCatalogPool);
-  return loadWorkbenchRosters(pools);
+  return loadWorkbenchRosters(pools, options);
 }

@@ -68,7 +68,8 @@ export function CostIntervals({ items, focusId, onSelect, unit, t }) {
   </div>;
 }
 
-export function DistributionReadout({ item, threshold, onThresholdChange, unit, t }) {
+export function DistributionReadout({ item, unit, t }) {
+  const [threshold, onThresholdChange] = useState(80);
   return <section className="ex-distribution-readout" aria-label={t('分布读数', 'Distribution readout')}>
     <div className="ex-readout-heading"><span><Users size={15} aria-hidden="true" />{item ? `${t('正在解读', 'Reading')} · ${item.name}` : t('选择显示对象后查看读数', 'Select a visible item to read its distribution')}<StatisticsInfo label={t('分布读数说明', 'About distribution readouts')}>{t('读数始终基于该对象的全部可用已完成样本；缩放图表、合并频数区间均不改变分母。', 'Readouts use all known completed samples for this item. Zooming and frequency grouping do not change the denominator.')}</StatisticsInfo></span>
       <label className="ex-field">{t('观察阈值', 'Cost threshold')}<input aria-label={t('观察阈值', 'Cost threshold')} type="number" min="1" max="10000" value={threshold} onChange={(event) => onThresholdChange(Math.max(1, Math.min(10000, Math.trunc(Number(event.target.value)))))} /><span>{unit}</span></label></div>

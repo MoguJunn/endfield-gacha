@@ -72,7 +72,8 @@ function groupPoolRosterRows(rows = [], poolIds = []) {
   });
 
   return {
-    poolRosters: grouped
+    poolRosters: grouped,
+    rosterCounts: Object.fromEntries(Object.entries(grouped).map(([id, rows]) => [id, rows.length])),
   };
 }
 

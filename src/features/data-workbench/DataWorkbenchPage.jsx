@@ -1,8 +1,9 @@
 import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowDownToLine, Check, Copy, MessageSquare, Users, UserRound } from 'lucide-react';
 import { useAuthStore, usePoolStore } from '../../stores';
 import { useCloudSync, usePersonalGameAccounts } from '../../hooks';
+import { useSnapshotVersion } from '../../hooks/app/useSnapshotVersion.js';
 import { useI18n } from '../../i18n/index.js';
 import { ACCOUNT_RECOVERY_QQ_GROUP, ENGLISH_COMMUNITY_DISCORD_URL } from '../../constants/community.js';
 import { characterCache } from '../../utils/characterUtils.js';
@@ -26,6 +27,7 @@ export default function DataWorkbenchPage(props) {
 
 function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 15000 }) {
   const location = useLocation();
+  const navigate = useNavigate();
   const { isEnglish } = useI18n();
   const tt = (zh, en) => (isEnglish ? en : zh);
   const mobile = location.pathname.startsWith('/m/');
@@ -44,6 +46,13 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
   const [rosterResult, setRosterResult] = useState(null);
   const [rosterRetry, setRosterRetry] = useState(0);
   const [source, setSource] = useState(() => new URLSearchParams(location.search).get('import') === 'choose' ? 'choose' : '');
+  const changeSource = (next) => {
+    setSource(next);
+    const params = new URLSearchParams(location.search);
+    if (params.get('import') !== 'choose') return;
+    params.delete('import');
+    navigate({ pathname: location.pathname, search: params.toString(), hash: location.hash }, { replace: true, state: location.state });
+  };
   const [dirty, setDirty] = useState(false);
   const [startRequest, setStartRequest] = useState(0);
   const [groupCopyStatus, setGroupCopyStatus] = useState('');
@@ -87,7 +96,11 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
     [selectedUid, selectedServer, confirmedScope]
   );
   const accountPools = useMemo(() => (allPools || []).filter(isWorkbenchCatalogPool), [allPools]);
-  const currentRoster = rosterResult?.source === accountPools && rosterResult.retry === rosterRetry ? rosterResult : null;
+  const catalogVersion = useSnapshotVersion()?.catalogVersion || '';
+  const previousCatalogVersion = React.useRef(catalogVersion);
+  const previousRosterRetry = React.useRef(rosterRetry);
+  const accountPoolKey = JSON.stringify(accountPools.map(pool => [pool.id, pool.updated_at]).sort());
+  const currentRoster = rosterResult?.version === catalogVersion && rosterResult.source === accountPoolKey && rosterResult.retry === rosterRetry ? rosterResult : null;
   const pools = currentRoster?.pools || accountPools;
   const rosterError = currentRoster?.error || '';
   const catalogReady = Boolean(currentRoster?.pools?.length);
@@ -95,11 +108,15 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
   useEffect(() => {
     if (!canLoadCatalog) return undefined;
     let active = true;
-    loadWorkbenchCatalog(accountPools, { forceRefresh: rosterRetry > 0 })
-      .then(next => { if (active) setRosterResult({ source: accountPools, retry: rosterRetry, pools: next }); })
-      .catch(failure => { if (active) setRosterResult({ source: accountPools, retry: rosterRetry, error: failure.message }); });
+    const forceRefresh = previousRosterRetry.current !== rosterRetry ||
+      Boolean(previousCatalogVersion.current && previousCatalogVersion.current !== catalogVersion);
+    previousRosterRetry.current = rosterRetry;
+    previousCatalogVersion.current = catalogVersion;
+    loadWorkbenchCatalog(accountPools, { version: catalogVersion, forceRefresh })
+      .then(next => { if (active) setRosterResult({ source: accountPoolKey, version: catalogVersion, retry: rosterRetry, pools: next }); })
+      .catch(failure => { if (active) setRosterResult({ source: accountPoolKey, version: catalogVersion, retry: rosterRetry, error: failure.message }); });
     return () => { active = false; };
-  }, [accountPools, canLoadCatalog, rosterRetry]);
+  }, [accountPools, accountPoolKey, canLoadCatalog, catalogVersion, rosterRetry]);
 
   // Refreshing analysis may temporarily clear its account manifest. Keep the
   // explicitly displayed editing scope until the user chooses another account.
@@ -123,9 +140,9 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
   }, []);
   const fileImport = () => {
     if (onOpenFileImport) {
-      setSource('');
+      changeSource('');
       onOpenFileImport();
-    } else setSource('file');
+    } else changeSource('file');
   };
   const refresh = () => refreshPersonalData(user, { kind: 'mutation', reason: 'data_workbench_saved' });
   const confirmLeave = () =>
@@ -161,9 +178,9 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
       className={`wb-page ${mobile ? 'wb-page--mobile flex-1 overflow-y-auto' : ''}`}
     >
       <header className="wb-page-header">
-        <div className="wb-page-title"><h1>手动导入／修改</h1><WorkbenchBetaBadge /></div>
-        <nav className="wb-page-actions" aria-label="导入方式">
-          <button className="wb-button" disabled={!user} onClick={() => setSource('choose')}><ArrowDownToLine size={15} /> 选择导入方式</button>
+        <div className="wb-page-title"><h1>{tt('手动导入／修改', 'Import and correct records')}</h1><WorkbenchBetaBadge /></div>
+        <nav className="wb-page-actions" aria-label={tt('导入方式', 'Import method')}>
+          <button className="wb-button" disabled={!user} onClick={() => setSource('choose')}><ArrowDownToLine size={15} /> {tt('选择导入方式', 'Choose import method')}</button>
         </nav>
       </header>
       <section className="wb-beta-notice" aria-label={tt('测试版说明与反馈', 'Beta information and feedback')}>
@@ -196,9 +213,9 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
       </p>
       {!user ? (
         <section className="wb-surface p-6">
-          <p>登录后可按账号保存草稿及补录。</p>
+          <p>{tt('登录后可按账号保存草稿及补录。', 'Sign in to save drafts and supplements to your account.')}</p>
           <button className={button} onClick={() => openAuthModal()}>
-            登录
+            {tt('登录', 'Sign in')}
           </button>
         </section>
       ) : isContributorDemoUser(user) ? (
@@ -275,7 +292,7 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
         </section>
       )}
       <Suspense fallback={<p role="status">正在加载导入模块…</p>}>
-        {source === 'choose' && <ImportMethodDialog onClose={() => setSource('')} onOfficial={() => setSource('official')} onFile={fileImport} onManual={() => { setSource(''); if (!scope) setAccountDialog(true); else setStartRequest(value => value + 1); }} />}
+        {source === 'choose' && <ImportMethodDialog onClose={() => changeSource('')} onOfficial={() => changeSource('official')} onFile={fileImport} onManual={() => { changeSource(''); if (!scope) setAccountDialog(true); else setStartRequest(value => value + 1); }} />}
         {source === 'official' && (
           <ImportManager
             isOpen

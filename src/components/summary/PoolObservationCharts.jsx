@@ -83,7 +83,6 @@ export default function PoolObservationCharts({ stats, pool = null, english = fa
   const [range, setRange] = useState([0, weapon ? 300 : 240]);
   const [focusId, setFocusId] = useState('');
   const [binSize, setBinSize] = useState(10);
-  const [threshold, setThreshold] = useState(80);
   const [directoryReady, setDirectoryReady] = useState(() => characterCache.loaded);
   useEffect(() => {
     if (grouped) return undefined;
@@ -175,7 +174,7 @@ export default function PoolObservationCharts({ stats, pool = null, english = fa
         <button onClick={() => setRange([0, weapon ? 300 : 240])}>{t('重置', 'Reset')}</button>
       </div>
     </div>
-    <DistributionReadout item={reading} threshold={threshold} onThresholdChange={setThreshold} unit={unit} t={t} />
+    <DistributionReadout item={reading} unit={unit} t={t} />
     <div className="ex-curves">{[['first', true], ['first', false], ['repeat', true], ['repeat', false]].map(([kind, cumulative], index) => <Card key={index} id={`0${index + 5}`} tone={kind} icon={kind === 'first' ? Sparkles : Repeat2}
       title={`${kind === 'first' ? t('本期首获', 'First copy') : t('后续获得', 'Repeat copies')} · ${cumulative ? t('累计分布', 'Cumulative share') : t('抽数频数', 'Pull frequencies')}`}
       subtitle={`${t('已完成样本', 'Completed samples')}: ${shown.reduce((sum, item) => sum + item[kind].sampleCount, 0)} · ${cumulative ? t('每个对象单独计算分母', 'Separate denominator per item') : `${binSize} ${t('条一组 · 获得次数', 'results / group · acquisition count')}`}`} caption={legend}>
