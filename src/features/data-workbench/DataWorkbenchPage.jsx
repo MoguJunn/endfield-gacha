@@ -108,6 +108,7 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
   const pools = currentRoster?.pools || accountPools;
   const rosterError = currentRoster?.error || '';
   const catalogReady = Boolean(currentRoster?.pools?.length);
+  const accountDialogOpen = accountDialog || Boolean(requestedEntry && !source && !scope);
   const canLoadCatalog = Boolean(user && !isContributorDemoUser(user));
   useEffect(() => {
     if (!canLoadCatalog) return undefined;
@@ -156,7 +157,6 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
   const startWorkbench = (entry) => {
     changeSource('');
     setStartRequest(entry);
-    if (!scope) setAccountDialog(true);
   };
   const cancelAccountDialog = () => {
     setAccountDialog(false);
@@ -243,7 +243,7 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
         <section id="manual-workbench" className="wb-manual">
           {!scope && accountHeader}
           {selectedKey === 'new' && !scope && <div className="wb-surface p-6"><p>先选择补录所属的游戏账号与区服。</p><button className="wb-button wb-button--primary" onClick={() => setAccountDialog(true)}>填写账号</button></div>}
-          {accountDialog && (
+          {accountDialogOpen && (
             <WorkbenchDialog title="添加游戏账号" onClose={cancelAccountDialog} description="补录和草稿会按账号、区服分别保存。"
               footer={<>
                 <button className="wb-button" onClick={cancelAccountDialog}>取消</button>
@@ -302,7 +302,7 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
               onRefresh={refresh}
               onDirtyChange={setDirty}
               accountHeader={accountHeader}
-              autoPromptEnabled={!source && !accountDialog && catalogReady}
+              autoPromptEnabled={!source && !accountDialogOpen && catalogReady}
               catalogReady={catalogReady}
               startRequest={requestedEntry}
               onStartHandled={finishStartRequest}
