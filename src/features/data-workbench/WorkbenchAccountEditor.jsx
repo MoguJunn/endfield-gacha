@@ -27,7 +27,7 @@ const normalizeHistory = row => ({ ...row, id: row.record_id ?? row.id, poolId: 
   isStandard: row.isStandard ?? row.is_standard, batchId: row.batchId ?? row.batch_id,
 });
 
-export default function WorkbenchAccountEditor({ ownerId, scope, pools, entities, currentPoolId, onRefresh, onDirtyChange, accountHeader, autoPromptEnabled = true, catalogReady = true, startRequest = 0, questionnaireReadDelayMs = 15000 }) {
+export default function WorkbenchAccountEditor({ ownerId, scope, pools, entities, currentPoolId, onRefresh, onDirtyChange, accountHeader, autoPromptEnabled = true, catalogReady = true, startRequest, onStartHandled, questionnaireReadDelayMs = 15000 }) {
   const { locale, isEnglish } = useI18n();
   const [session, setSession] = useState(() => readWorkbenchSession(ownerId, scope) || { draft: createWorkbenchDraft({ ownerId, scope }), expiresAt: Date.now() + WORKBENCH_DRAFT_TTL_MS });
   const [context, setContext] = useState({ entries: [], history: [], loaded: false });
@@ -93,10 +93,16 @@ export default function WorkbenchAccountEditor({ ownerId, scope, pools, entities
     // The parent keys the complete session by owner, account and server.
   }, [scope]);
   useEffect(() => {
-    if (!autoPromptEnabled || selectedUnopened || !context.loaded || autoOpened.current || context.entries.length || context.history.length || changeCount || session.pendingPayload) return;
+    if (!autoPromptEnabled || locked || !context.loaded || !selectedPool) return;
+    if (startRequest) {
+      autoOpened.current = true;
+      setFlow(startRequest === 'screenshot' ? 'screenshot' : 'choose');
+      onStartHandled?.();
+      return;
+    }
+    if (selectedUnopened || autoOpened.current || context.entries.length || context.history.length || changeCount) return;
     autoOpened.current = true; setFlow('choose');
-  }, [autoPromptEnabled, selectedUnopened, context, changeCount, session.pendingPayload]);
-  useEffect(() => { if (startRequest && autoPromptEnabled && !selectedUnopened) setFlow('choose'); }, [startRequest, autoPromptEnabled, selectedUnopened]);
+  }, [autoPromptEnabled, locked, context, selectedPool, selectedUnopened, changeCount, startRequest, onStartHandled]);
   useEffect(() => { if (!pools.some(pool => pool.id === selectedPoolId) && pools.length) setPoolId(pools[0].id); }, [pools, selectedPoolId]);
   useEffect(() => { setVisibleHistory(50); }, [selectedPoolId]);
   useEffect(() => { setStorageFailed(!writeWorkbenchSession(session)); }, [session]);

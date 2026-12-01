@@ -100,7 +100,7 @@ const plugin = {
           setDirty(false);
           setAccountChoice(JSON.stringify(['DEMO-EMPTY', '1']));
           setConfirmedScope({ gameUid: 'DEMO-EMPTY', serverScope: '1' });
-          setStartRequest(count => count + 1);
+          setStartRequest('manual');
         }}>试用 JSON 补录</button>
         <button type="button" className="wb-button" disabled={!user} onClick={() => {
           setArchiveFile(new File([${JSON.stringify(JSON.stringify(sampleFile))}], '补录核对示例.json', { type: 'application/json' }));
@@ -144,7 +144,7 @@ const plugin = {
         return json(200, { success: true, history: currentHistory, meta: { ownerId } });
       }
       if (url.pathname === '/api/pool-rosters') {
-        const requested = new Set(url.searchParams.getAll('poolId'));
+        const requested = new Set([...url.searchParams.getAll('poolId'), ...url.searchParams.getAll('poolIds')].flatMap(value => value.split(',')));
         const poolRosters = Object.fromEntries(pools.filter(pool => !requested.size || requested.has(pool.id))
           .map(pool => [pool.id, pool.rosterEntityIds.map(id => ({ pool_id: pool.id, character_id: id,
             is_up: pool.rosterUpEntityIds?.includes(id), characters: snapshot.entities.find(entity => entity.id === id) }))]));

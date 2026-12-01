@@ -6,7 +6,7 @@ export function useImportMethodSelection({ onOpenFileImport } = {}) {
   const navigate = useNavigate();
   const [selectedMethod, setSelectedMethod] = useState('');
   const requestedMethod = new URLSearchParams(location.search).get('import');
-  // The existing import=open URL now opens the same three choices as the button.
+  // Preserve existing links that open the import picker.
   const requested = requestedMethod === 'choose' || requestedMethod === 'open';
   const method = selectedMethod || (requested ? 'choose' : '');
   const clearRequest = useCallback(() => {
@@ -34,9 +34,12 @@ export function useImportMethodSelection({ onOpenFileImport } = {}) {
       setSelectedMethod('file');
     }
   }, [clearRequest, onOpenFileImport]);
-  const chooseManual = useCallback(() => {
+  const openWorkbench = useCallback((entry) => {
     setSelectedMethod('');
-    navigate(location.pathname.startsWith('/m/') ? '/m/data-workbench' : '/data-workbench');
+    const pathname = location.pathname.startsWith('/m/') ? '/m/data-workbench' : '/data-workbench';
+    navigate({ pathname, search: `?import=${entry}` });
   }, [location.pathname, navigate]);
-  return { method, openChooser, close, chooseOfficial, chooseFile, chooseManual };
+  const chooseManual = useCallback(() => openWorkbench('manual'), [openWorkbench]);
+  const chooseScreenshot = useCallback(() => openWorkbench('screenshot'), [openWorkbench]);
+  return { method, openChooser, close, chooseOfficial, chooseFile, chooseManual, chooseScreenshot };
 }

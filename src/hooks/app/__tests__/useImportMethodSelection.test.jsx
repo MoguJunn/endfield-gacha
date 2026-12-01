@@ -53,11 +53,14 @@ describe('useImportMethodSelection', () => {
 
   it.each([
     ['/dashboard', '/data-workbench'], ['/m/details', '/m/data-workbench'],
-  ])('navigates manual import from %s to the correct workbench', (from, to) => {
-    const { result } = renderSelection(`${from}?import=choose`);
-    act(() => result.current.chooseManual());
-    expect(result.current.location.pathname).toBe(to);
-    expect(result.current.location.search).toBe('');
-    expect(result.current.method).toBe('');
+  ])('opens the requested workbench entry from %s', (from, to) => {
+    for (const [callback, entry] of [['chooseManual', 'manual'], ['chooseScreenshot', 'screenshot']]) {
+      const { result, unmount } = renderSelection(`${from}?import=choose`);
+      act(() => result.current[callback]());
+      expect(result.current.location.pathname).toBe(to);
+      expect(result.current.location.search).toBe(`?import=${entry}`);
+      expect(result.current.method).toBe('');
+      unmount();
+    }
   });
 });

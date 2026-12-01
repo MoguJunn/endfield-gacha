@@ -96,6 +96,21 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('workbench account workspace', () => {
+  it('opens screenshot import once the account and catalog are ready', async () => {
+    const reading = deferred();
+    service.loadWorkbenchContext.mockReturnValueOnce(reading.promise);
+    const onStartHandled = vi.fn();
+    const { rerender } = render(<WorkbenchAccountEditor {...props} startRequest="screenshot" onStartHandled={onStartHandled} catalogReady={false} />);
+    rerender(<WorkbenchAccountEditor {...props} startRequest="screenshot" onStartHandled={onStartHandled} />);
+    expect(screen.queryByRole('dialog', { name: '截图测试录入' })).not.toBeInTheDocument();
+    await act(async () => reading.resolve({ entries: [], history: [official()] }));
+    await screen.findByRole('dialog', { name: '截图测试录入' });
+    expect(onStartHandled).toHaveBeenCalledOnce();
+    rerender(<WorkbenchAccountEditor {...props} onStartHandled={onStartHandled} />);
+    fireEvent.click(screen.getByRole('button', { name: '关闭测试录入' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
   it('hands original files to the import preview without losing the existing draft and refreshes on return', async () => {
     const draft = persist();
     render(<WorkbenchAccountEditor {...props} />);

@@ -756,7 +756,7 @@ export default function MobilePoolRailSelector() {
 
       {importSelection.method === 'choose' && (
         <ImportMethodDialog onClose={importSelection.close} onOfficial={importSelection.chooseOfficial}
-          onFile={importSelection.chooseFile} onManual={importSelection.chooseManual} />
+          onFile={importSelection.chooseFile} onManual={importSelection.chooseManual} onScreenshot={importSelection.chooseScreenshot} />
       )}
       {importSelection.method === 'file' && (
         <Suspense fallback={null}><WorkbenchFileImport onClose={importSelection.close} /></Suspense>

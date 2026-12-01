@@ -22,7 +22,7 @@ describe('工作台完整名单读取', () => {
     const entity = { id: 'old-up', name: '旧池六星', type: 'character', rarity: 6 };
     loadAllPoolsForCatalog.mockResolvedValue([oldPool, recentPool]);
     vi.stubGlobal('fetch', vi.fn(async url => {
-      const ids = new URL(url, 'https://test.invalid').searchParams.getAll('poolId');
+      const ids = new URL(url, 'https://test.invalid').searchParams.get('poolIds').split(',');
       const poolRosters = Object.fromEntries(ids.map(id => [id, id === oldPool.id
         ? [{ pool_id: id, character_id: entity.id, is_up: true }]
         : []]));
@@ -46,8 +46,9 @@ describe('工作台完整名单读取', () => {
     const pools = Array.from({ length: 40 }, (_, index) => ({ id: `pool-${index}` }));
     const fetchImpl = vi.fn(async url => {
       const params = new URL(url, 'https://test.invalid').searchParams;
-      expect(params.has('poolIds')).toBe(false);
-      const ids = params.getAll('poolId');
+      expect(params.getAll('poolIds')).toHaveLength(1);
+      expect(params.has('poolId')).toBe(false);
+      const ids = params.get('poolIds').split(',');
       expect(ids.length).toBeLessThanOrEqual(30);
       const poolRosters = Object.fromEntries(ids.map(id => [id, rowsFor(id, id === 'pool-39' ? 57 : 30)]));
       return ok({ success: true, partial: false, data: { poolRosters,

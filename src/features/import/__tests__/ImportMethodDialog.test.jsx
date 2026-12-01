@@ -25,13 +25,14 @@ afterAll(() => {
 });
 
 describe('ImportMethodDialog', () => {
-  it.each([
-    ['同步官方记录', 'onOfficial'], ['导入文件', 'onFile'], ['手动补录', 'onManual'],
-  ])('offers all three choices and dispatches %s independently', (label, callback) => {
-    const handlers = { onClose: vi.fn(), onOfficial: vi.fn(), onFile: vi.fn(), onManual: vi.fn() };
+  const choices = [
+    ['同步官方记录', 'onOfficial'], ['导入文件', 'onFile'], ['手动补录', 'onManual'], ['小黑盒截图导入', 'onScreenshot'],
+  ];
+  it.each(choices)('dispatches %s independently', (label, callback) => {
+    const handlers = { onClose: vi.fn(), onOfficial: vi.fn(), onFile: vi.fn(), onManual: vi.fn(), onScreenshot: vi.fn() };
     render(<ImportMethodDialog {...handlers} />);
     expect(screen.getByRole('dialog', { name: '选择导入方式' })).toBeVisible();
-    for (const choice of ['同步官方记录', '导入文件', '手动补录']) {
+    for (const [choice] of choices) {
       expect(screen.getByRole('button', { name: new RegExp(choice) })).toBeEnabled();
     }
     fireEvent.click(screen.getByRole('button', { name: new RegExp(label) }));
@@ -42,9 +43,9 @@ describe('ImportMethodDialog', () => {
 
   it('uses the application English locale for all import choices', () => {
     language.locale = 'en-US';
-    render(<ImportMethodDialog onClose={vi.fn()} onOfficial={vi.fn()} onFile={vi.fn()} onManual={vi.fn()} />);
+    render(<ImportMethodDialog onClose={vi.fn()} onOfficial={vi.fn()} onFile={vi.fn()} onManual={vi.fn()} onScreenshot={vi.fn()} />);
     expect(screen.getByRole('dialog', { name: 'Choose an import method' })).toBeVisible();
-    for (const label of ['Sync official records', 'Import a file', 'Enter records manually']) {
+    for (const label of ['Sync official records', 'Import a file', 'Enter records manually', 'Import a Xiaoheihe screenshot']) {
       expect(screen.getByRole('button', { name: new RegExp(label) })).toBeEnabled();
     }
   });

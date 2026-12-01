@@ -46,17 +46,19 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
   const [catalogError, setCatalogError] = useState('');
   const [rosterResult, setRosterResult] = useState(null);
   const [rosterRetry, setRosterRetry] = useState(0);
-  const [source, setSource] = useState(() => new URLSearchParams(location.search).get('import') === 'choose' ? 'choose' : '');
+  const importMethod = new URLSearchParams(location.search).get('import');
+  const [source, setSource] = useState(() => importMethod === 'choose' ? 'choose' : '');
   const [archiveFile, setArchiveFile] = useState(null);
   const changeSource = (next) => {
     setSource(next);
     const params = new URLSearchParams(location.search);
-    if (params.get('import') !== 'choose') return;
+    if (!['choose', 'manual', 'screenshot'].includes(params.get('import'))) return;
     params.delete('import');
     navigate({ pathname: location.pathname, search: params.toString(), hash: location.hash }, { replace: true, state: location.state });
   };
   const [dirty, setDirty] = useState(false);
-  const [startRequest, setStartRequest] = useState(0);
+  const [startRequest, setStartRequest] = useState('');
+  const requestedEntry = startRequest || (['manual', 'screenshot'].includes(importMethod) ? importMethod : '');
   const [groupCopyStatus, setGroupCopyStatus] = useState('');
   const { refreshPersonalData } = useCloudSync({ showToast: () => {} });
   const scopes = useMemo(
@@ -141,10 +143,24 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
     };
   }, []);
   const fileImport = () => {
+    setStartRequest('');
     if (onOpenFileImport) {
       changeSource('');
       onOpenFileImport();
     } else changeSource('file');
+  };
+  const finishStartRequest = () => {
+    setStartRequest('');
+    changeSource('');
+  };
+  const startWorkbench = (entry) => {
+    changeSource('');
+    setStartRequest(entry);
+    if (!scope) setAccountDialog(true);
+  };
+  const cancelAccountDialog = () => {
+    setAccountDialog(false);
+    if (!scope && requestedEntry) finishStartRequest();
   };
   const refresh = () => refreshPersonalData(user, { kind: 'mutation', reason: 'data_workbench_saved' });
   const confirmLeave = () =>
@@ -228,9 +244,9 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
           {!scope && accountHeader}
           {selectedKey === 'new' && !scope && <div className="wb-surface p-6"><p>先选择补录所属的游戏账号与区服。</p><button className="wb-button wb-button--primary" onClick={() => setAccountDialog(true)}>填写账号</button></div>}
           {accountDialog && (
-            <WorkbenchDialog title="添加游戏账号" onClose={() => setAccountDialog(false)} description="补录和草稿会按账号、区服分别保存。"
+            <WorkbenchDialog title="添加游戏账号" onClose={cancelAccountDialog} description="补录和草稿会按账号、区服分别保存。"
               footer={<>
-                <button className="wb-button" onClick={() => setAccountDialog(false)}>取消</button>
+                <button className="wb-button" onClick={cancelAccountDialog}>取消</button>
                 <button className="wb-button wb-button--primary" disabled={!newScope.gameUid.trim() || !newScope.serverScope.trim()}
                   onClick={() => {
                     if (!confirmLeave()) return;
@@ -288,14 +304,16 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
               accountHeader={accountHeader}
               autoPromptEnabled={!source && !accountDialog && catalogReady}
               catalogReady={catalogReady}
-              startRequest={startRequest}
+              startRequest={requestedEntry}
+              onStartHandled={finishStartRequest}
               questionnaireReadDelayMs={questionnaireReadDelayMs}
             />
           )}
         </section>
       )}
       <Suspense fallback={<p role="status">正在加载导入模块…</p>}>
-        {source === 'choose' && <ImportMethodDialog onClose={() => changeSource('')} onOfficial={() => changeSource('official')} onFile={fileImport} onManual={() => { changeSource(''); if (!scope) setAccountDialog(true); else setStartRequest(value => value + 1); }} />}
+        {source === 'choose' && <ImportMethodDialog onClose={() => changeSource('')} onOfficial={() => { setStartRequest(''); changeSource('official'); }}
+          onFile={fileImport} onManual={() => startWorkbench('manual')} onScreenshot={() => startWorkbench('screenshot')} />}
         {source === 'official' && (
           <ImportManager
             isOpen

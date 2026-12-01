@@ -1,12 +1,12 @@
 import React, { useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowDownToLine, ArrowUpRight, FileUp, PencilLine, X } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpRight, FileUp, ImagePlus, PencilLine, X } from 'lucide-react';
 import { useI18n } from '../../i18n/index.js';
 import WorkbenchBetaBadge from './WorkbenchBetaBadge.jsx';
 import './importMethodDialog.css';
 
 // Keep this entry dialog independent of the workbench and import implementations.
-export default function ImportMethodDialog({ onClose, onOfficial, onFile, onManual }) {
+export default function ImportMethodDialog({ onClose, onOfficial, onFile, onManual, onScreenshot }) {
   const { locale } = useI18n();
   const en = locale === 'en-US';
   const dialogRef = useRef(null);
@@ -32,7 +32,9 @@ export default function ImportMethodDialog({ onClose, onOfficial, onFile, onManu
       description: en ? 'Preview and confirm records from an exported file.' : '上传已有记录文件，预览确认后导入。', onClick: onFile },
     { key: 'manual', Icon: PencilLine, label: en ? 'Enter records manually' : '手动补录',
       description: en ? 'Add known results and correct your records in the workbench.' : '在数据工作台补充已知结果、校对已有记录。', onClick: onManual },
-  ];
+    { key: 'screenshot', Icon: ImagePlus, label: en ? 'Import a Xiaoheihe screenshot' : '小黑盒截图导入',
+      description: en ? 'Recognize banners and results from a screenshot, then review them in the workbench.' : '识别截图中的卡池和抽卡结果，并在工作台核对。', onClick: onScreenshot },
+  ].filter(choice => typeof choice.onClick === 'function');
 
   return createPortal(
     <dialog ref={dialogRef} className="import-method-dialog" aria-labelledby={titleId}

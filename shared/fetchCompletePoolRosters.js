@@ -9,8 +9,10 @@ export async function fetchCompletePoolRosters(poolIds, { baseUrl = '', fetchImp
   async function readNext() {
     while (position < batches.length) {
       const idsInBatch = batches[position++];
-      const params = new URLSearchParams();
-      idsInBatch.forEach(id => params.append('poolId', id));
+      // The production API rewrite keeps only one value for repeated query keys.
+      const params = new URLSearchParams(completeBatch
+        ? { poolIds: idsInBatch.join(',') }
+        : { poolId: idsInBatch[0] });
       if (version) params.set('v', version);
       const response = await fetchImpl(`${baseUrl}/api/pool-rosters?${params}`, {
         credentials: 'same-origin', signal,
