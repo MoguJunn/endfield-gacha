@@ -1,6 +1,37 @@
 # 项目进展与已知限制
 
-当前正式版本标识为 **v4.7.1 / Build 2026.11.07**。本文核对至 `a6e0a2ca`（2026-11-28），包括该版本发布后的主站、目录和后台计算变更。独立服务的运行状态按各自指南检查。
+当前正式版本标识为 **v4.7.1 / Build 2026.11.07**，主站交付记录核对至 2026 年 12 月 1 日的 `7db33656`。
+
+## 官方导入与网站周年纪念日
+
+网站周年纪念日为每年 **1 月 28 日**，从首次接入《明日方舟：终末地》官方抽卡记录导入的提交算起。按北京时间，一周年是 **2027 年 1 月 28 日（周四）**，两周年是 **2028 年 1 月 28 日（周五）**。活动安排以公告为准。
+
+| 时间（北京时间） | 导入功能进展 |
+| --- | --- |
+| 2026 年 1 月 13 日 | [首版官方导入组件](https://github.com/MoguJunn/endfield-gacha/blob/4e527dade2c79f11c2252147feb9502e20d7f71a/src/features/import/OfficialAPIImport.jsx#L124)预留了入口，执行时仍提示功能尚未实现。 |
+| 2026 年 1 月 20 日 | [导入模块文档](https://github.com/MoguJunn/endfield-gacha/blob/dc62492094b78a5a6107fa4073fd0a1b8e7de09a/IMPORT_MODULE_README.md)仍将官网 API 导入标为占位。 |
+| **2026 年 1 月 28 日 13:34:39** | [提交 `35f992b8`](https://github.com/MoguJunn/endfield-gacha/commit/35f992b89ffffab603c2f8f6bae43abc26e56c1f)首次实现从官方[获取并转换角色和武器记录](https://github.com/MoguJunn/endfield-gacha/blob/35f992b89ffffab603c2f8f6bae43abc26e56c1f/src/features/import/OfficialAPIImport.jsx#L155-L215)，经用户确认后[保存新增记录](https://github.com/MoguJunn/endfield-gacha/blob/35f992b89ffffab603c2f8f6bae43abc26e56c1f/src/features/import/ImportManager.jsx#L262-L275)。 |
+
+项目更早的开发历程另有记录。2025 年 11 月 28 日的[首笔提交](https://github.com/MoguJunn/endfield-gacha/commit/4d62ffa34fc2b59c41f2cb35feb8506954bfc803)已包含分析器 v2.0，11 月 29 日 Vercel 登记了[首条生产部署](https://api.github.com/repos/MoguJunn/endfield-gacha/deployments/3388175727)，12 月 1 日加入[游客访问](https://github.com/MoguJunn/endfield-gacha/commit/10d8d27f087d4d5d2c0307c0cae6d65cadf42886)。
+
+## 12 月开发进展
+
+下列改动仍在本地开发中，尚未包含在 `7db33656` 对应的主站发布记录中。
+
+- 手机首页、轮换计划和统计页新增单池详情，支持查看开池时间、UP、机制和名单，并跳转到该池全服统计。 [移动端详情](MOBILE_HOME_PLAN.md#开发中的卡池详情)
+- 文件导入可以识别带有模拟标记的 JSON、TXT 和 CSV，避免将模拟结果写入真实记录。 [模拟记录与真实记录](SIMULATOR_ENGINE.md#模拟记录与真实记录)
+- Android 登录、应用链接和本人抽奖参与状态查询已有服务端实现及测试。当前发布基线仍为 242 项，新迁移的范围见[数据库指南](../supabase/README.md#新环境与升级)。
+
+遇到「其他工具已有记录，本站还停在上个卡池」时，可按[官方同步排查步骤](OFFICIAL_IMPORT.md#新卡池没有出现在个人分析里)核对游戏账号、导入结果和分析更新时间。
+
+## AKEGF 接入与导入工作台更新
+
+- **AKEGF**。`fc83c9c4` 接入 v1.1 预览、v1.2 验签与私人原档保存。`abd60f58` 支持服务端实时查询公钥中继，`b212984b` 支持从站内官方流水签名导出。发布验收时，测试账号所选 2,530 条中有 839 条与已提交的官方导入记录匹配，另外 1,691 条跳过。下载文件经官方目录验签并成功重新导入预览。 [使用指南](AKEGF.md) · [签名导出 CI](https://github.com/MoguJunn/endfield-gacha/actions/runs/46553318611)
+- **上游收录**。本站签名公钥于 11 月 30 日完成登记。12 月 1 日，简体中文合作项目名录的申请合并，上游已列出本站 v1.1 和 v1.2 的导入、导出范围。 [公钥登记 PR #17](https://github.com/NagiYume/AKEDatabase/pull/17) · [名录 PR #18](https://github.com/NagiYume/AKEDatabase/pull/18) · [合作项目页](https://www.akedata.wiki/?plugin=akegf&id=partners)
+- **截图和补录**。`44e5ef68` 将问卷和截图结果接入表单、JSON 与时间线核对。`af69a0bc` 增加双端一级截图入口并修好批量名单读取。`7db33656` 让账号稍后加载时也能继续先前选择的导入方式。反馈长图在本地浏览器得到 8 条待人工确认的候选。生产测试账号分别打开了截图上传框和手动编辑器，验收到打开界面为止。 [工作台指南](DATA_WORKBENCH.md) · [名单核验](POOL_ROSTER_READS.md#数据工作台的目录与名单) · [最终 CI](https://github.com/MoguJunn/endfield-gacha/actions/runs/46577008104)
+- **文件迁入**。`6a9792df` 将云端文件明细保存接入逐批数据库回执，区分新增、已存在与冲突。`59d9b16e` 适配 Endfield Gacha 0.8.0 角色／武器重构工作表、长流水号和文件名中的游戏 UID。 [文件保存与重试](FILE_IMPORT_RELIABILITY.md) · [支持的文件](RESCUE_FILE_IMPORT.md)
+- **个人分析与数据库**。个人分析 schema 7 统一六星分类及不歪率样本，公共统计继续使用 `public-statistics-v6`。公开基线包含 242 项，末项 `2026112913` 提供签名导出所用的官方流水核对函数。 [个人分析 Worker](PERSONAL_ANALYSIS_WORKER.md) · [数据库指南](../supabase/README.md)
+- **其他主站修复**。双端导航保留返回范围，历史分组和筛选日期边界修正。后台用户目录、运营排期和批量操作反馈已修复，首屏合并公告读取并延迟加载低频模块。捐赠公示已补记「李666」的支持记录。
 
 ## 2026-11-14 至 11-28 发布后交付
 
@@ -27,7 +58,7 @@
 ## v4.7.0 与部署能力
 
 - 手机首页已正式使用与桌面共享的模块，入口为 `MobileHomeView.jsx`；个人手气、高光、限定与复刻合并 UP 均抽和当前筛选时间线分享已发布。完整变化及验证见 [v4.7.0](RELEASE_4.7.0.md)。
-- 个人分析使用 schema 6。公共目录／统计浏览器缓存、快照版本更新、公共请求合并、API 路由懒加载等优化已纳入主线；优化存在不代表任意访问量下都能满足平台免费额度。
+- v4.7.0 发布时个人分析使用 schema 6。公共目录和统计浏览器缓存、快照版本更新、公共请求合并与 API 路由懒加载随该阶段进入主线。
 - 网页与 API 支持独立自托管，构建、反向代理及观测开关见 [自托管部署](STANDALONE_DEPLOYMENT.md)；当前主站发布仍通过 GitHub-connected Vercel。站点维护开关见 [维护模式](SITE_MAINTENANCE.md)。
 - 新网站公告按版本提示并记录已阅；维护提示与原有消息中心各自保留。
 
@@ -58,7 +89,7 @@
 - **新版桌面**：默认首页与经典版切换、统一消息弹窗、个人／全服统计分区及响应式宽度。
 - **统计**：单池与五类合池、十图、头像选择和分类排序；公共与个人统计读取后台生成的快照，展示真实计算时间。
 - **官方导入**：国服扫码／Token、国际服 Token，支持重构期次与后台任务。信物等直接赠送单独记录，情报书的实际抽取沿用对应寻访规则。
-- **文件导入与补录**：官方、文件、手动三类入口共用账号范围；文件保存可核对进度和失败后继续，缺失历史保持未知，补录按工作台合同校验。
+- **导入与补录**。桌面和手机均提供「同步官方记录」「导入文件」「手动补录」「小黑盒截图导入」。文件显示逐批回执，补录可在保存前检查时间线、表单和 JSON。
 - **首页与日历**：官方版本导览、官网封面、限定武器池同期角色关联与第三期截止时间工具；独立日历读取数据库日期并区分重构系列／期次。
 - **管理体验**：目录保存复用统计计数，后台刷新更好地处理浏览器认证锁竞争，已有角色与武器可补充头像。
 - **模拟器**：继承明确游戏账号／区服的完整历史，统一保底、情报书与奖励进度，在当前浏览器保存模拟结果。

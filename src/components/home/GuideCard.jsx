@@ -86,17 +86,18 @@ const GuideCard = React.memo(function GuideCard({ isOpen, onToggle, onBeforeAuth
                 <div className="text-xs text-slate-500 dark:text-zinc-400 leading-relaxed space-y-2">
                   <div>
                     <strong className="block text-slate-700 dark:text-zinc-300 mb-1 flex items-center gap-1"><LogIn size={12} /> {tt('home.guide.step1.authTitle', '注册 / 登录')}</strong>
-                    <p>{tt('home.guide.step1.authBody', '点击右上角登录，使用邮箱注册账号。登录后数据自动同步至云端，支持多设备无缝切换。')}</p>
+                    <p>{tt('home.guide.step1.authBody', '用邮箱注册或登录后，可在不同设备查看本站已保存的记录。游戏里有新抽卡时，请主动选择「同步官方记录」。')}</p>
                   </div>
                   <div>
                     <strong className="block text-slate-700 dark:text-zinc-300 mb-1 flex items-center gap-1"><Import size={12} /> {tt('home.guide.step1.importTitle', '导入抽卡记录')}</strong>
-                    <p>{tt('home.guide.step1.importBody', '进入「卡池分析」页面，点击「导入数据」按钮，选择国服 / 国际服。')}</p>
+                    <p>{tt('home.guide.step1.importBody', '在卡池页点「导入与补录」。同步官方记录时，日常用「增量」，缺少某期记录可试「全量校准」。也可选择「导入文件」「手动补录」或「小黑盒截图导入」。')}</p>
+                    <p>{tt('home.guide.step1.screenshotBody', '使用截图时，选图和卡池类型后点「开始识别」。对照原图核对候选，在补录编辑器加入草稿，再点「规则验证」和「保存导入／修改」。')}</p>
                   </div>
                   <div className="bg-white dark:bg-zinc-800/50 border border-zinc-200 dark:border-zinc-700/50 p-2 rounded-sm space-y-1">
-                    <p><span className="text-zinc-400 dark:text-zinc-600 font-bold mr-1">CN</span>{tt('home.guide.step1.cnFlow', '登录鹰角通行证 → 打开')} <code className="text-[10px] bg-zinc-100 dark:bg-zinc-800 px-1 py-0.5 rounded">web-api.hypergryph.com/account/info/hg</code> {tt('home.guide.step1.copySuffix', '→ 复制内容')}</p>
-                    <p><span className="text-zinc-400 dark:text-zinc-600 font-bold mr-1">EN</span>{tt('home.guide.step1.enFlow', '登录 Gryphline 充值中心 → 打开')} <code className="text-[10px] bg-zinc-100 dark:bg-zinc-800 px-1 py-0.5 rounded">web-api.gryphline.com/cookie_store/account_token</code> {tt('home.guide.step1.copySuffix', '→ 复制内容')}</p>
+                    <p><span className="text-zinc-400 dark:text-zinc-600 font-bold mr-1">CN</span>{tt('home.guide.step1.cnFlow', '可扫码同步。使用 Token 时，登录鹰角通行证后打开')} <code className="text-[10px] bg-zinc-100 dark:bg-zinc-800 px-1 py-0.5 rounded">web-api.hypergryph.com/account/info/hg</code> {tt('home.guide.step1.copySuffix', '→ 复制内容')}</p>
+                    <p><span className="text-zinc-400 dark:text-zinc-600 font-bold mr-1">INTL</span>{tt('home.guide.step1.enFlow', '登录 Gryphline 充值中心 → 打开')} <code className="text-[10px] bg-zinc-100 dark:bg-zinc-800 px-1 py-0.5 rounded">web-api.gryphline.com/cookie_store/account_token</code> {tt('home.guide.step1.copySuffix', '→ 复制内容')}</p>
                   </div>
-                  <p>{tt('home.guide.step1.pasteBody', '将复制的内容粘贴至输入框并开始导入，系统会自动去重与解析。')}</p>
+                  <p>{tt('home.guide.step1.pasteBody', '使用 Token 时，在官方同步窗口粘贴复制的内容，确认游戏角色和区服后开始导入。')}</p>
                 </div>
                 <div className="mt-auto pt-3 border-t border-zinc-200/50 dark:border-zinc-700/50 flex flex-wrap items-center gap-2">
                   {!user && (
@@ -154,7 +155,7 @@ const GuideCard = React.memo(function GuideCard({ isOpen, onToggle, onBeforeAuth
                   </div>
                   <div>
                     <strong className="block text-slate-700 dark:text-zinc-300 mb-1 flex items-center gap-1"><Cloud size={12} /> {tt('home.guide.step3.cloudTitle', '云同步与导出')}</strong>
-                    <p>{tt('home.guide.step3.cloudBody', '登录后数据自动云端同步，支持 JSON / CSV 导出备份，可按卡池、账号、日期筛选导出。')}</p>
+                    <p>{tt('home.guide.step3.cloudBody', '桌面卡池页点「导出卡池文件」，可按账号、卡池和日期导出。站内 JSON 可备份补录，CSV 可导出明细。需要 AKEGF v1.2 时，选择「本站签名」导出有官方导入记录可核对的流水。')}</p>
                   </div>
                   <div>
                     <strong className="block text-slate-700 dark:text-zinc-300 mb-1 flex items-center gap-1"><MessageSquare size={12} /> {tt('home.guide.step3.ticketTitle', '工单反馈')}</strong>

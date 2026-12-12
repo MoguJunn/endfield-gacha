@@ -25,6 +25,8 @@ Node.js 与 npm 要求见 [README](README.md)。默认贡献者模板提供本�
 - 卡池日期和官方来源：[时间管理](docs/POOL_SCHEDULE_MANAGEMENT.md)。
 - 模拟器纯函数、继承和存档：[引擎合同](docs/SIMULATOR_ENGINE.md)，前后端共享代码位于 `shared/simulator/`。
 - 官方导入与扫码：[使用及生命周期](docs/OFFICIAL_IMPORT.md)；完整抓取后端和客户端接入协议由维护者受控提供。
+- 修改文件迁入、截图识别或补录编辑器时，分别核对批次回执、待审草稿及用户实际点击的双端入口。 [文件导入与恢复](docs/FILE_IMPORT_RELIABILITY.md) · [工作台使用指南](docs/DATA_WORKBENCH.md)
+- 修改 AKEGF 适配时，可从格式解析、原档复验和站内流水核对三个入口定位实现。 [AKEGF 档案](docs/AKEGF.md) · [代码地图](docs/CODEMAP.md#工作台编辑与-akegf)
 - 活动主题与登录延续：[本期抽奖](docs/REGULATION_LOTTERY_202611.md)；修改本仓库源和构建接线，不只修改依赖目录。
 
 `/statistics-preview.html` 是开发预览，指南按钮尚未连接真实登录、导入或备份。请按 [项目进展](docs/RECENT_DELIVERY_STATUS.md) 区分可用功能和设计方案。

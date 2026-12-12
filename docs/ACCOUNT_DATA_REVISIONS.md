@@ -31,6 +31,8 @@ JSON 对象按字段、数组按元素递归比较。修改一项获取记录不
 
 工作台有未保存草稿或保存结果尚未确认时，「修改记录」按钮禁用。撤回结果尚未确认时保留原请求重试，避免超时后重复执行。
 
+打开「修改记录与撤回」时，若接口未返回有效的 `versions` 列表，弹窗会提示「修改记录暂不可用」，可点「刷新记录」。收到有效的空列表时才显示「暂无可撤回记录」。 [工作台使用指南](DATA_WORKBENCH.md)
+
 ## 迁移与正式发布
 
 新增迁移：`supabase/migrations/2026101401_incremental_account_data_revisions.sql`。依赖以下工作台迁移及主站现有历史明细、保底重算和个人分析队列：
@@ -38,7 +40,7 @@ JSON 对象按字段、数组按元素递归比较。修改一项获取记录不
 - `2026100911_create_account_data_workbench.sql`
 - `2026100912_admin_pool_catalog_roster_and_recalculation.sql`
 - `2026100913_atomic_workbench_workspace.sql`
-- `2026101400_exclude_manual_statistics.sql`：记录账号、区服和卡池的持久排除标记。被手动添加或修改过的整池不参与统计，撤回不清除排除标记。
+- `2026101400_exclude_manual_statistics.sql` 记录账号、区服和卡池的持久排除标记。现行规则将手动添加或修改过的整池排除在全服统计与公开排名之外，个人分析仍展示已保存资料。撤回保留排除标记。 [个人补录分析](PERSONAL_MANUAL_ANALYSIS.md)
 
 迁移在一个事务中执行。如果原子提交函数的请求比较逻辑与预期定义不同，整次迁移会停止并回滚，防止校验副本压缩后破坏幂等判断。
 

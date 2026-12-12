@@ -1,6 +1,6 @@
 # 数据库 Schema 与迁移指南
 
-新环境入口是 `baseline/000_complete_schema.sql`。当前基线包含 **223 个公开标准迁移**，覆盖 `archive/001_init_tables.sql` 至 `active/2026110705_release_471.sql`；精确范围以文件头和生成校验为准。本地私有后端迁移不计入公开基线，不能从公开仓库可构建推定完整导入服务已经安装。
+新环境入口是 `baseline/000_complete_schema.sql`。当前基线包含 **242 项迁移**，覆盖 `archive/001_init_tables.sql` 至 `active/2026112913_akegf_official_history_evidence.sql`，包括锁文件固定的 `open-lottery` 建表迁移。`scripts/supabase-baseline-sources.mjs` 定义顺序，并从公开基线排除 `2026101404` 至 `2026101407` 四份本地私有迁移。可运行 `npm run test:supabase-baseline` 核对实际来源和内容。
 
 ## 目录职责
 
@@ -23,6 +23,8 @@
 5. `manual/` 只用于明确的修复场景，先备份和验证范围，不进入默认部署链。
 
 仓库内的历史迁移描述结构演变，不意味着每个文件都应在现有数据库重跑。初始目录种子 `manual/legacy/20260117_initial_catalog_seed.sql` 只用于旧 ID 对照。
+
+**开发中的 Android 登录**使用 `migrations/2026121101_android_oauth.sql` 新建的 `app_android_oauth_flows` 表，相关测试在 `tests/android-oauth.sql`。`7db33656` 对应的 242 项基线不含这份迁移。将该文件放入活跃迁移目录后，来源清单会增加到 243 项，旧基线的覆盖范围检查会失败。合入该功能时需同步生成和验证基线，并在升级已有环境前核对已执行的迁移。
 
 ## 生成与验证
 
@@ -47,6 +49,15 @@ npm run test:simulator-v2:sql
 
 历史修改核对用户、游戏账号、区服、卡池、序号与编辑版本，并重算受影响保底。迁移 155 对仅 ID 的旧批量删除做跨作用域重复拒绝；迁移 157 的服务端修复 RPC 只处理与官方非寻访证据精确吻合的旧占位，不主动扫描或批量删除历史。
 
+`2026112903_atomic_file_history_save.sql` 增加来源明确标记、`save_file_history_rows`、上传匹配表及批次回执。`2026112911_match_staged_official_file_history.sql` 在官方提交事务中为符合条件的既有文件记录补齐真实序号。 [普通文件去重与恢复](../docs/FILE_IMPORT_RELIABILITY.md)
+
+后台按用户历史查卡池使用 `2026112901`。`2026112902` 将历史区服标签更正与显式合并放入单一事务，相同卡池和流水号指向不同内容时会拒绝合并。`2026112906` 的后台用户目录按认证用户分页，并能找到尚缺站内资料行的账号。
+
+### AKEGF 私人档案和站内签名导出
+
+- `2026112912_private_akegf_archives.sql` 建立 `akegf_archives` 与 `save_akegf_archive`。签名原文按网站用户隔离，每人最多 20 份、每份最多 2 MiB。相同用户再次保存同一签名可取回已有结果。服务端先验签再写入，私人档案与 `history` 独立。
+- `2026112913_akegf_official_history_evidence.sql` 为 `selected_action='keep'` 的暂存行建立部分索引，提供 `get_akegf_official_history_evidence(uuid,bigint[])`。仅 `service_role` 可执行。RPC 在同一条查询中验证已提交任务、所有者、账号、区服和明细字段，返回已核对的行供签名。该迁移已在主站生产库应用。 [导出范围](../docs/AKEGF.md#导出站内流水) · [发布验收](../docs/RECENT_DELIVERY_STATUS.md#akegf-接入与导入工作台更新)
+
 ### 认证与邮件
 
 迁移 166–168 提供管理员 RPC、OAuth transaction、Session 撤销、邮箱唯一归属、一次性能力、临时凭据到期、identity keyring 与 restrictive RLS。169／171／172 处理有完整证据和用户显式确认的旧邮箱空壳，170 保持官方导入原子提交；具体不变量见 [认证专题](../docs/AUTH_SECURITY_HARDENING.md)。
@@ -63,7 +74,7 @@ npm run test:simulator-v2:sql
 
 `2026100901_simulator_inheritance_v2.sql` 将个人 owner/scope 状态升为 schema 3，使存量快照排队重建，并让完整卡池目录变化失效个人结果，覆盖零抽池的情报书相邻目标。旧快照、来源身份、ACL 与活动租约保留，旧 schema 作业不能发布。既有自托管环境已于 v4.6.4 发布前应用并完成重建；重复执行会再次递增 revision，不能把它作为每次发布的常规步骤。
 
-升级其他已有环境时，先备份并核对默认值、具名触发器和执行记录，再应用尚缺迁移。当前目标为个人分析 **schema 6**；schema 3 是上述历史迁移的阶段状态，不能用于当前读端。检查账号继承合同 2／历史编码 1 及实际任务发布。当前生产沿用服务器调度；仅使用 HTTP 调度的环境需要同步 Vault 中的不可变 Worker URL，不重复覆盖已有定时器。流程见 [模拟器合同](../docs/SIMULATOR_ENGINE.md#验证与部署) 和 [Worker 指南](../docs/PERSONAL_ANALYSIS_WORKER.md)。
+升级已有环境时，先备份并核对默认值、具名触发器和执行记录，再应用尚缺迁移。当前个人分析目标为 **schema 7**。`2026112904_personal_six_star_classification.sql` 只为低于 7 的 owner／scope 状态增加修订并安排重建，同时更新默认值及触发器函数。账号继承合同为 2，历史编码为 1。现有生产使用服务器定时器，使用 HTTP 调度的环境需核对 Vault 中的不可变 Worker URL。 [模拟器合同](../docs/SIMULATOR_ENGINE.md#验证与部署) · [Worker 指南](../docs/PERSONAL_ANALYSIS_WORKER.md)
 
 `site_config.public_cache_epoch` 是公共缓存版本源。用户历史、个人分析、恢复和后台数据不得进入公共缓存。管理员写入通过同源 API，不需旧管理 Edge Functions。
 
@@ -72,6 +83,8 @@ npm run test:simulator-v2:sql
 2026-10-14 现有环境已应用 `2026100911`／`0912`／`0913` 工作台原子保存、`2026101400` 统计整池排除、`1401` 增量版本及 `1402`／`1403` 删除恢复与保底汇总性能修复。版本仅从启用后记录，旧手动池回填持久排除；原始历史记录保留。不要重跑这些创建迁移。统计计算及个人 schema 5 Worker 已衔接，网站版本切换与全量快照进度见 [生产迁移记录](../docs/PRODUCTION_WORKBENCH_MIGRATIONS_20261014.md)。
 
 后续 `2026103100_personal_win_rate_guarantee.sql` 将个人分析升级到 schema 6，手气补算与修订约束见 [v4.7.0](../docs/RELEASE_4.7.0.md)。`2026110700`／`0701`／`0704` 修复综合概览查询成本，`0702`／`0703` 补齐既有小游戏结构与触发器；生产应用范围及未重放项见 [11 月执行记录](../docs/PRODUCTION_MIGRATIONS_20261107.md)。`2026110705_release_471.sql` 仅同步 v4.7.1、构建信息、双语公告和公共缓存，不改用户历史。
+
+11 月底的 `2026112905` 和 `2026112910` 分别更新共享卡池的写入与公开读取。`2026112907` 在事务内发布完整趋势缓存，`2026112908` 将定时维护与领取统计任务分开。运营排期通过 `2026112909` 按任务合并设置，保留未涉及的任务。 [卡池目录保存](../docs/POOL_CATALOG_STATISTICS_UPDATES.md) · [统计调度](../docs/STATISTICS_SCHEDULING.md)
 
 抽奖的活动、报名、开奖和联系方式权限由迁移 160–165 提供。新活动使用独立 campaign 行与种子承诺，不能通过覆盖旧活动行切换；本期配置与人工开奖约束见 [本期活动](../docs/REGULATION_LOTTERY_202611.md)和[运营说明](../docs/SUMMER_LOTTERY_OPERATIONS.md)。
 

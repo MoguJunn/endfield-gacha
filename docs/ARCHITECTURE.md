@@ -1,6 +1,6 @@
 # Architecture
 
-本文档描述 `v4.7.1` 及截至 `85e1ca87`（2026-11-08）的架构，包括双端共享首页、分池／合池统计、个人分析 schema 6、共享模拟器、国服扫码导入和同域抽奖子应用。版本证据见 [v4.7.1](RELEASE_4.7.1.md)，交付状态见 [项目进展](RECENT_DELIVERY_STATUS.md)。独立 CN / INTL 后端承接官方数据获取、规范化、内部暂存与原子写入。
+本文档描述 `v4.7.1` 及截至 `7db33656` 的架构。双端共享首页、工作台与文件预览，个人分析使用 schema 7，公共统计快照使用 `public-statistics-v6`。独立 CN／INTL 后端承接官方数据获取、规范化、暂存与原子写入。 [发布记录](RELEASE_4.7.1.md) · [项目进展](RECENT_DELIVERY_STATUS.md)
 
 限定武器池通过 `pools.character_pool_id` 保存同期限定角色池；后台共用 `shared/weaponPoolSchedule.js` 识别与预览三期截止时间，经管理员填入和既有 RPC 原子保存，不自动追写截止日期。独立版本日历读取主站数据库时间，卡池时间不再由本地备份覆盖；缓存和操作边界见 [卡池时间管理](POOL_SCHEDULE_MANAGEMENT.md)。
 
@@ -57,7 +57,7 @@ flowchart LR
 | 私有读取 / 写入 | `src/services/accountGachaDataService.js`、`src/hooks/app/useCloudSync.js`、`src/utils/cloudDataSync.js` | 个人分析读取、历史分页、精确变更、池信息和 owner 隔离同步 |
 | 官方导入 | `src/features/import/useOfficialImportController.js`、`src/features/import/ImportManager.jsx` | 创建 `import-full` 后台任务、轮询 `import-status`、结果刷新、导入后异常提示，以及兼容期遗留审阅元数据清理 |
 
-模拟器已分为共享纯引擎、专用继承投影、IndexedDB 事务仓库、展示与分享适配；资源增量累计，scope 状态统一装配。原 v4.6.4 使用个人快照 schema 3，当前个人分析为 schema 6，部署状态见 [Worker 指南](PERSONAL_ANALYSIS_WORKER.md)，继承合同见 [模拟器合同](SIMULATOR_ENGINE.md)。桌面／移动 dashboard、settings 仍可进一步共享控制器逻辑。
+模拟器由共享引擎、专用继承投影、IndexedDB 事务仓库、展示与分享组件组成。当前个人分析为 schema 7，模拟器继承合同为 2、历史编码为 1。 [Worker 指南](PERSONAL_ANALYSIS_WORKER.md) · [模拟器合同](SIMULATOR_ENGINE.md)
 
 ### 2.1 新版桌面主页与经典主页切换
 
@@ -85,15 +85,21 @@ v4.7.0 增加个人手气、高光和限定／复刻合并 UP 均抽；保障抽
 
 专用继承 GET 只读匹配账号、来源、契约、当前个人分析 schema 与修订的快照，返回合同 2 的状态和编码 1 的完整历史；普通分析不附带它。游客本地历史也通过相同投影继承。会话按用户／完整游戏账号键隔离，IndexedDB 同一事务校验 revision 并保存状态与历史，成功后更新 UI；旧 localStorage 只读迁移并保留原键。移动端保持引导提示。
 
-### 2.4 文件导入与失败恢复（2026-10-17）
+### 2.4 文件导入与失败恢复
 
-`dataImportFileParser` 解析文件，`dataFormatRegistry` 按来源展开批次，`dataImport` 校验账号／卡池引用。`useDataExportImport` 保存前通过私有账号接口读取当前用户完整明细，校验 owner 和截断标记，再用 `importHistoryMerge` 去重；不能把分析页的部分本地历史当作已存全量。
+`dataImportFileParser` 解析文件，`dataFormatRegistry` 按来源展开批次，`dataImport` 校验账号和卡池引用。普通文件进入时间线和只读 JSON 预览。`useDataExportImport` 将预览和进度写入按标签页及网站用户隔离的 IndexedDB 草稿。游客本地导入使用 `importHistoryMerge`，登录用户的云端匹配在数据库执行。
 
-真实序号先匹配，缺少原始序号的 kwer 合成记录再按相同账号／区服／卡池／毫秒时间／名称／星级匹配。已有记录逐条消耗，明确属性优先；来源缺少免费或特殊获取字段时不覆盖已有属性，`importFreeStatusKnown` 只在导入资料中保留字段存在性，不新增数据库列。
+`save_file_history_rows` 优先匹配真实序号，随后对缺少真实序号的 kwer 或 XLSX 记录核对账号、区服、卡池、毫秒时间、星级和物品身份。`history.import_free_status_known` 保存免费属性是否明确。`file_history_import_matches` 约束同一上传中每条已有记录的消耗次数。
 
-缺少的卡池先保存，明细每 100 条串行写入并核对 `saved.history + skipped.history`。保存补录沿用工作台校验与原子提交；整份文件的多个明细批次和补录并非一个事务。错误保留预览，重试重新读取服务端状态；全部写入完成后才应用本地历史并请求刷新分析，快照可能仍在构建。
+缺少的卡池先保存，明细按每批最多 100 条串行写入。每批在同一事务内保存明细和回执，客户端核对新增、已存在及冲突数之和。重复提交同一批次可取回原回执。冲突或中断会保留预览，先前成功的批次可独立保留。补录另走工作台校验和原子提交，全部完成后请求刷新个人分析。
 
 工作台确认弹窗 portal 到 `document.body`，手机设置弹窗按动态视口和安全区限制高度并可滚动。设置删除入口取本机历史与账号快照 `recordCount` 的较大值，避免空的本机明细误禁用。格式、恢复及验证合同见 [文件导入说明](FILE_IMPORT_RELIABILITY.md)；补录口径见 [个人补录分析](PERSONAL_MANUAL_ANALYSIS.md)。
+
+### 2.5 工作台与 AKEGF 私人档案
+
+`ImportMethodDialog` 为双端提供官方、文件、手动和截图入口。`DataWorkbenchPage` 在账号清单、目录与名单加载期间保留用户选的入口。`WorkbenchAccountEditor` 按用户、游戏 UID 和区服管理草稿。截图由浏览器 Worker 识别，问卷与 OCR 的结果进入同一个 `WorkbenchJsonWorkspace`，经人工核对、规则验证和显式保存后写入。 [工作台使用指南](DATA_WORKBENCH.md) · [名单读取](POOL_ROSTER_READS.md)
+
+AKEGF 的预览与普通明细保存各有独立的入口。v1.1 留在当前会话，v1.2 通过正式公钥验签后，服务端复验原文并保存在 `akegf_archives`。站内历史签名导出从 `history` 和已提交的官方导入记录读取，按登录用户、导出筛选及数据库证据生成签名，交付前再用登记公钥验签。 [AKEGF 档案](AKEGF.md)
 
 ## 3. API 层
 
@@ -105,6 +111,8 @@ v4.7.0 增加个人手气、高光和限定／复刻合并 UP 均抽；保障抽
 | 自动化 API | `api/_routes/root/ops-automation.js`、`api/_lib/runOpsAutomation.js` | cron、manual、job graph、review bundle |
 | BOT / 开发者 API | `api/_routes/dev/**/*`、`api/_routes/integrations/**/*` | 受保护只读接口和平台绑定 |
 | 账号历史与个人分析 | `api/_routes/root/account-gacha-data.js` | 私有历史分页、owner/account 分析与模拟器专用继承、活跃排队、精确编辑 / 删除和别名解析 |
+| AKEGF 私人档案 | `/api/data-workbench?mode=akegf-archives` | 已登录用户的档案列表、保存、取回、删除与重新签名 |
+| 站内流水签名导出 | `GET /api/account-gacha-data?mode=akegf-export` | 核对 `expectedOwnerId`、筛选、读取修订及官方导入证据，返回 `archiveText` 和 `skippedCount` |
 | 个人分析 Worker | `api/_routes/root/personal-analysis-worker.js`、`api/_lib/personalAnalysisWorker.js` | 受保护 Worker、按用户领取 owner/scope、构建并发布 revision 快照 |
 | 历史异常 | `api/_routes/root/history-anomalies.js`、`admin-history-anomalies.js` | 用户当前作用域提醒与超级管理员复核 |
 | 认证与会话 | `api/_routes/root/auth-oauth.js`、`api/_lib/oauthProviders.js`、`auth-session.js`、`account-email-action.js`、`account-email-verify.js`、`account-password-setup.js`、`account-security-state.js` | OAuth transaction、provider 编排、统一站点 Session、邮箱归属、首次设密与凭据状态 |
@@ -149,7 +157,7 @@ Supabase 目录采用“baseline + 归档迁移 + 手工脚本”结构：
 
 认证数据库面由 166–172 提供：admin RPC 权限、OAuth transaction、Session 撤销、规范化邮箱唯一归属、一次性 challenge、首次设密、凭据到期、identity keyring，以及受证据约束的旧空壳修复与隔离。结构和安装顺序见数据库指南，不从文件存在推定某个部署已应用。
 
-个人分析数据库面由 173–180 提供初始队列与调度基础，后续迁移升级到 schema 6：owner/scope revision、快照队列、catalog 依赖失效、活跃优先级、Worker lease 和受控派发。当前实际调度按 [Worker 指南](PERSONAL_ANALYSIS_WORKER.md) 核对，不能因历史迁移包含 `pg_cron + pg_net` 就覆盖现有服务器定时器。常规 Worker 保持 `PERSONAL_ANALYSIS_WORKER_BACKFILL_ENABLED=false`，历史回填只能在维护窗口显式开启。
+个人分析队列和调度基础来自迁移 173–180。`2026112904` 将 owner 和 scope 状态升级为 schema 7，并将旧状态标记为待重算。Worker 以 schema、租约和修订验证发布。当前同机调度、HTTP 调度及历史回填配置见 [Worker 指南](PERSONAL_ANALYSIS_WORKER.md)。
 
 附加寻访数据库面由 181–183 提供：`extra_subtype / extra_rule_profile / extra_series_key / extra_series_phase`，并把产品语义区分为 `reconstruction`、`reconstruction_claim` 和 `special`。相同分类贯穿可见卡池 RPC、管理写入、官方导入、版本绑定、分析与模拟器；旧 `type=extra` 仍作为粗粒度兼容类型。
 

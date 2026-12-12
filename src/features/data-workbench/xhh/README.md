@@ -1,5 +1,7 @@
 # 小黑盒截图导入
 
+桌面与手机的「选择导入方式」均提供「小黑盒截图导入」。工作台等账号、区服和完整名单就绪后打开识别窗口。用户从截图核对页进入共用补录编辑器，加入草稿后由主页面验证和保存。 [用户操作与故障恢复](../../../../docs/DATA_WORKBENCH.md) · [批量名单读取](../../../../docs/POOL_ROSTER_READS.md)
+
 `WorkbenchScreenshotImport` 自带 `WorkbenchDialog`。父组件按需加载即可；仅点击“开始识别”后创建 Worker 和加载 OCR 引擎、公开中文模型。原图留在浏览器，本模块不会调用保存 API。
 
 ```jsx
@@ -10,12 +12,12 @@
   selectedPoolId={selectedPoolId}
   existingHistory={history}
   existingEntries={draft.entries}
-  onApply={({ entries, warnings }) => { /* 追加待审草稿，由工作台继续确认 */ }}
+  onApply={reviewCollectedInput}
   onClose={close}
 />
 ```
 
-`onApply` 返回 `kind: 'pool-ledger'`、`source: 'xhh'`、`reviewState: 'unreviewed'`，`values` 包含 `drawMethod: 'normal'`、`coverageMode: 'pool'`、用户已确认的可选总数和 `acquisitions`。每件高星为一行、数量为 1；免费、赠送、情报书通过该行的 `drawMethod` 区分。日期证据保留 `day` 精度，没有年份的短日期保持未知。四星推算交给主模型，本模块不产生 `inferredRecords`、精确序列号或记录删除操作。
+`onApply` 将 `{ entries, warnings }` 传给 `WorkbenchAccountEditor` 的 `reviewCollectedInput`。每项为 `kind: 'pool-ledger'`、`source: 'xhh'`、`reviewState: 'unreviewed'`，`values` 含 `drawMethod: 'normal'`、`coverageMode: 'pool'`、已核对的可选总数和 `acquisitions`。每件高星为一行，数量为 1，免费、赠送、情报书通过该行的 `drawMethod` 区分。日期证据保留 `day` 精度，没有年份的短日期保持未知。四星推算由工作台模型处理。
 
 普通横条 `N抽` 默认为未知语义，必须选“出货间隔”或“池内位置”。间隔允许大于本池总抽数（跨池保底继承）；池内普通抽序不能超过池普通抽总数。免费区的数字代表该获得方式内的位置，免费十连不会并入普通总数。新版武器 `第N十连` 与方格角标保留批次、展开单件数量，无法从角标推断准确抽序；低星方格需在校对中取消勾选。
 

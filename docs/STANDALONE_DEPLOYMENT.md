@@ -20,6 +20,8 @@ node scripts/build-standalone.mjs .agent-tmp/standalone-release
 
 静态资源由OpenResty直接读取发布目录，`/api/`转发本机Node。禁止统一缓存API；公共API使用其原有缓存合同，个人和认证API保持no-store。反向代理必须覆盖用户提交的转发地址与协议头；外层CDN使用HTTPS回源时可直接沿用接入协议。官方导入仍由现有CN／INTL后端执行，可将同源代理路径转发到现有CN入口，由它按区服转发。
 
+启用 AKEGF 签名导出时，将该部署登记的导出方和对应私钥注入服务端运行环境，并核对服务器能读取官方公钥目录。浏览器验签直连 `verify.akedata.wiki`。小黑盒截图在浏览器中识别，自定义内容安全策略时要允许组件使用的模型与运行库下载源。 [签名配置](AKEGF.md#验签与自建部署) · [截图识别资源](../src/features/data-workbench/xhh/README.md#官方资源下载)
+
 ## 切换与验证
 
 先在新容器上检查 `/healthz`、公共启动数据、版本清单、未登录拒绝、真实测试账号登录、当前owner个人分析、移动／桌面页面与官方导入代理健康。验证码必须允许备用域名，第三方登录的回调也必须由provider允许；原域名保持不变时仍需核对现有生产回调配置。

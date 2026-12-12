@@ -1,6 +1,6 @@
 # 手动资料用于个人分析
 
-个人分析展示当前用户保存的资料，包括导入明细、手动修正和工作台补录。全服统计继续使用可信记录过滤视图；已有整池排除标记和公开排名规则不变。
+个人分析展示当前用户保存的资料，包括导入明细、手动修正和工作台补录。截图识别和问卷在工作台确认保存后参与个人分析，AKEGF 私人档案独立存放。全服统计与公开排名沿用整池排除规则。 [工作台指南](DATA_WORKBENCH.md) · [AKEGF 档案](AKEGF.md) · [统计隔离](MANUAL_DATA_STATISTICS_EXCLUSION.md)
 
 个人卡池选择器与 Dashboard 使用相同的账号、UID、区服范围。明确知道的角色／武器获取会出现在数量和时间线中；汇总按覆盖范围去重，不生成缺少的物品或官方流水。相同时间的同一物品按次数去重，不能用一条已导入结果覆盖整个十连中的相同物品。
 
@@ -16,8 +16,8 @@
 
 “统计 → 我的数据”使用原始个人明细及已保存的补录，展示个人已知结果；缺少完整次序时不提供会误导的首次花费、出率和间隔图表。公开统计与排名不读取工作台补录。
 
-第三方文件先核对服务器已有明细再保存，补录继续按修订和覆盖范围合并。预览中的已知高星、文件明细条数及保存回执不能直接替代总览的统计分母；部分保存失败可保留预览继续，不需要先清空个人资料。格式与恢复边界见 [第三方迁入](RESCUE_FILE_IMPORT.md)和[文件导入恢复](FILE_IMPORT_RELIABILITY.md)。
+第三方文件的明细由服务器逐批匹配并保存，补录按修订和覆盖范围合并。预览中的已知高星、文件明细条数、保存回执和总览的统计分母各有范围。部分保存失败时可保留预览继续。 [第三方迁入](RESCUE_FILE_IMPORT.md) · [文件导入恢复](FILE_IMPORT_RELIABILITY.md)
 
-`2026101412_restore_manual_personal_analysis.sql` 在 10 月接入时标记了受影响的个人分析与 `owner:` 统计任务，并接入后续手动修改、删除和撤回触发器。当前个人分析快照使用 **schema 6**，`personalData` 继续描述已知覆盖。11 月 28 日的垫抽修复沿用现有 schema 和定时任务，更新两个 Worker 后按受影响的用户及游戏账号重算。已有记录可直接重算，无需重新导入 Excel。发布与核验见 [个人分析 Worker](PERSONAL_ANALYSIS_WORKER.md)。
+`2026101412_restore_manual_personal_analysis.sql` 在 10 月接入了手动修改、删除和撤回后的个人任务刷新。11 月 28 日的垫抽修复沿用当时的 schema 6 重算了受影响的账号。当前个人分析快照使用 **schema 7**，`personalData` 继续描述已知覆盖。已有补录可由 Worker 直接重算。 [个人分析 Worker](PERSONAL_ANALYSIS_WORKER.md)
 
 验证使用 `src/utils/__tests__/personalAnalysisData.test.js`、个人 Worker 与个人统计快照测试，以及 `node scripts/verify-manual-personal-analysis.mjs`。数据库验证使用隔离 PostgreSQL，并核对个人任务变化时全服计数和无关账号不变。

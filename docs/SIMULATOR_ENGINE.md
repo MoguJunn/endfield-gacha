@@ -8,6 +8,12 @@ v4.6.4 已于 2026-10-09 发布，使用共享 JavaScript 引擎、完整历史�
 
 刷新可以继续模拟，本地数据仍属于当前浏览器；登录身份不代表模拟存档会云端同步。清理网站数据前，从模拟器导出需要保留的历史。遇到另一页面已更新的提示，刷新当前页再操作；存储读写失败时本次操作未完成，检查浏览器存储权限后重试。未知旧版本会保留原存档并提示，先备份再反馈。
 
+## 模拟记录与真实记录
+
+模拟器导出的文件可能同时包含继承的历史和后续模拟结果。备份真实记录时，请在桌面卡池页选择「导出卡池文件」。需要把手动补录一起备份时，选择站内 JSON。 [文件导入与恢复](FILE_IMPORT_RELIABILITY.md) · [AKEGF 导出](AKEGF.md#导出站内流水)
+
+12 月开发版在 `src/utils/dataImportFileParser.js` 中检查 JSON、以 TXT 保存的 JSON 和 CSV 中的模拟标记。识别出模拟器导出或明确标记为模拟的记录时，整份文件停止导入。真实 CSV 中 `isSimulated` 明确为 `false` 的记录仍可正常解析。该检查仅识别已知标记，文件来源另由用户核对。
+
 ## 状态与抽取
 
 `shared/simulator/engine.js` 提供 `applyCommand(session, command, context)`，返回 `{ session, events }`。调用方注入规范化阵容、随机源和时间，核心不读取浏览器存储、网络或 React。
@@ -26,12 +32,12 @@ v4.6.4 已于 2026-10-09 发布，使用共享 JavaScript 引擎、完整历史�
 
 ## 继承快照
 
-个人分析快照 schema 为 3，继承合同为 2，历史编码为 1。Worker 使用完整可见目录及当前用户个人池确定作用域和情报书相邻目标；归一化、排序后按时间线累积。快照保存必要状态和完整紧凑历史，免费、情报书及赠送标记保留。无效星级、缺失时间或未识别规则的既有记录仍保留供查看与导出，不参与引擎计数，也不阻断其他有效记录的投影。
+当前个人分析快照使用 schema 7，模拟器继承合同为 2，历史编码为 1。Worker 使用完整可见目录及当前用户个人池确定作用域和情报书相邻目标，归一化、排序后按时间线累积。快照保存必要状态和完整紧凑历史，保留免费、情报书及赠送标记。星级无效、时间缺失或规则未知的记录仍可查看与导出，引擎计数跳过这些记录。
 
 ```mermaid
 flowchart LR
   History[账号历史与完整目录] --> Worker[个人分析 Worker]
-  Worker --> Snapshot[schema 3 继承快照]
+  Worker --> Snapshot[个人分析快照中的继承投影]
   Snapshot --> Api[同源专用读取]
   Api --> Session[本地会话与历史]
   Session --> Command[共享引擎命令]
@@ -67,6 +73,6 @@ node scripts/benchmark-simulator.mjs
 
 SQL 验证默认 Docker，也可显式设置 `SIMULATOR_PG_BIN` 指向本机 PostgreSQL 的绝对 bin 路径；两条路径都创建全新实例并在结束后停止，不能指向已有数据库。
 
-已有数据库部署前需应用 `2026100901_simulator_inheritance_v2.sql`，由 schema 3 Worker 重建个人快照；新环境使用当前完整 baseline，精确覆盖见 [数据库指南](../supabase/README.md)。迁移保留旧快照、ACL、来源与租约，通过修订失效避免旧作业发布。先在隔离环境验证，正式执行及 Worker／主站切换按发布流程操作。代码合入不表示生产已应用迁移，构建中继承暂不可用。
+v4.6.4 发布时，既有自托管库已应用 `2026100901_simulator_inheritance_v2.sql` 并用当时的 schema 3 Worker 完成存量重建。该迁移会增加修订，已有执行记录的环境应从后续缺少的迁移继续。 [当次发布记录](RELEASE_4.6.4.md)
 
-既有自托管环境已完成本次迁移、存量重建及主站发布，个人分析调度已切换至该版本的不可变生产 URL；不要重复执行递增 revision 的迁移。其他环境升级时，备份并核对实际执行记录，部署 schema 3 Worker 后同步 Vault `personal_analysis_worker_url`，验证真实任务成功发布再确认继承就绪。详情见 [Worker 指南](PERSONAL_ANALYSIS_WORKER.md)；独立全服统计 Worker 的 `public-statistics-v4` 版本不由此修改。
+新环境使用当前公开基线。升级已有环境时核对个人分析 schema 7、实际运行的 Worker 和账号快照的已发布修订，随后从该账号进入模拟器确认可以继承。同机调度核对定时器，HTTP 调度核对 Vault 中的 `personal_analysis_worker_url`。 [数据库指南](../supabase/README.md) · [Worker 指南](PERSONAL_ANALYSIS_WORKER.md)

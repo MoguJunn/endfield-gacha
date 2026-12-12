@@ -31,7 +31,7 @@ npm run dev
 - `/summary`：全服统计，私有数据读取失败不应阻塞该页面。
 - `/simulator`：桌面模拟器；`/m/simulator` 保持使用桌面版的引导提示。
 - `/m/`：手机入口；`/m/stats` 为手机统计。
-- `/data-workbench`、`/m/data-workbench`：手动导入与修改；文件入口复用主站格式解析、账号确认与保存流程。
+- `/data-workbench` 与 `/m/data-workbench` 提供手动导入、修改及 AKEGF 私人档案。两条路由都支持 `?import=screenshot` 直达截图识别、`?import=manual` 打开手动录入方式选择。 [工作台操作指南](DATA_WORKBENCH.md)
 - `/lottery/`：当前抽奖子应用；`/lottery/archive/<活动 ID>`：只读往期归档。它使用独立活动会话，经主站 SSO 建立身份。
 - `/statistics-preview.html`：开发专用统计与指南样例，按钮不执行真实登录、导入或备份。
 
@@ -47,6 +47,7 @@ npm run dev
 - 个人分析 Worker 需要 `PERSONAL_ANALYSIS_WORKER_ENABLED` 和独立 secret；详细调度见 [Worker 指南](PERSONAL_ANALYSIS_WORKER.md)。
 - 邮件默认演练且真实发送关闭。SMTP、业务开关、Webhook 与紧急停发规则见 [邮件架构](SELF_HOSTED_MAIL.md)。
 - `CRON_SECRET` 和 BOT token 只用于受保护服务入口；官方 BOT 调用规则见 [绑定与 BOT API](integration-api.md)。
+- 配置本站 AKEGF 签名时，在服务端设置已登记的 `AKEGF_EXPORT_PROVIDER` 和对应的 `AKEGF_PRIVATE_KEY_PEM`。公钥目录默认直连，需要中继时才设置 `AKEGF_KEY_RELAY_ORIGIN`。 [验签与自建部署](AKEGF.md#验签与自建部署)
 
 `VITE_PUBLIC_DATA_DIRECT_SUPABASE_FALLBACK` 默认关闭，生产公共读取使用同源 API。浏览器 Realtime 也默认关闭，仅在隔离环境需要时启用。变更环境后重新启动开发服务器，生产前端变量变化需要重新构建。
 
@@ -70,13 +71,13 @@ npm run perf:report
 
 卡池阵容完整读取使用 `npm run test:pool-rosters:sql`，验证超过 1,000 条关系、零历史卡池、范围读取、服务角色权限和重复迁移。后台／公开 API 回归还需覆盖名单读取失败时的 503、缓存 stale 和后台重试提示，详见 [阵容读取合同](POOL_ROSTER_READS.md)。
 
-文件导入改动先运行 `node scripts/verify-data-format-registry.mjs`，再覆盖 `importHistoryMerge.test.js`、`useDataExportImport.test.jsx` 和相关补录往返测试；检查服务端完整历史去重、每批保存回执、失败重试与手机确认按钮命中。步骤和验证边界见 [文件导入恢复](FILE_IMPORT_RELIABILITY.md)。原始用户文件与只读账号快照留在本地，公开测试使用构造资料。
+文件导入改动先运行 `npm run test:data-format-registry`，再用 `importHistoryMerge.test.js`、`useDataExportImport.test.jsx` 和 `api/__tests__/accountGachaData.test.js` 核对游客本地合并、登录用户的批次回执及重试。AKEGF 的格式与服务端验签用例位于 `src/utils/__tests__/akegf.test.js` 和 `api/__tests__/akegfArchives.test.js`。工作台入口回归覆盖批量名单缺池及先点击导入、后加载游戏账号的情形。 [文件导入恢复](FILE_IMPORT_RELIABILITY.md) · [发布检查](RELEASE_CHECKLIST.md)
 
 ## 自建部署
 
 1. 配置 Supabase/PostgreSQL，按 [数据库指南](../supabase/README.md) 执行完整 baseline；不要重复执行已包含的历史迁移。
 2. 在服务端配置 Supabase secret、会话密钥与所需功能变量；浏览器只接收公开变量。
-3. 配置当前个人分析 schema 6 队列，按 [Worker 指南](PERSONAL_ANALYSIS_WORKER.md)核对目标环境的实际调度方式。使用 `pg_cron + pg_net` 时同步 Vault 中不可变 `personal_analysis_worker_url`，确认可以领取并发布匹配版本的任务；不能只验证 HTTP 200，也不能覆盖已有环境的同机调度配置。
+3. 配置个人分析 schema 7 队列，核对实际运行的 Worker 能领取并发布匹配版本的任务。同机定时器和 HTTP 派发按部署环境选择。使用 `pg_cron + pg_net` 时同步 Vault 中不可变的 `personal_analysis_worker_url`。 [Worker 指南](PERSONAL_ANALYSIS_WORKER.md)
 4. 按 [统计调度](STATISTICS_SCHEDULING.md) 部署常驻统计 Worker，并完成对应计算版本的公开／个人快照预热。
 5. 构建并部署主站与 API，配置 `vercel.json` 的路由和响应头；数据库必须先于依赖新字段／RPC 的代码。
 6. 核对正式域名、版本、公共页面、认证边界、快照读取与缓存失效。需要的邮件、BOT 和代理逐项配置及验证。
@@ -85,7 +86,7 @@ npm run perf:report
 
 主站网页和 API 也可使用 `scripts/build-standalone.mjs`／`serve-standalone.mjs` 自托管。构建时关闭 Vercel 专属观测，复用原鉴权与缓存合同，反向代理和 Worker 不重复接管；完整步骤见 [自托管部署](STANDALONE_DEPLOYMENT.md)。站点维护提示由独立公开接口及管理开关提供，见 [维护模式](SITE_MAINTENANCE.md)。
 
-当前代码版本为 v4.7.1，国服扫码服务、前端与公告按 [发布记录](RELEASE_4.7.1.md) 的顺序更新。个人分析仍使用 schema 6，既有数据库准备见 [v4.7.0](RELEASE_4.7.0.md)；其他已有环境仅执行尚未应用的前向迁移，已执行的失效迁移不要重跑。运行版本优先读取 `site_config.site_version`，发布时同步 `build_info`、公共缓存和阵容接口缓存，再核对中英文公告及实际页面。
+当前代码版本为 v4.7.1。运行版本优先读取 `site_config.site_version`，版本发布时同步 `build_info`、公共缓存和阵容接口缓存，再核对中英文公告及实际页面。已有数据库按实际执行记录选择缺少的前向迁移，个人快照使用 `2026112904` 升级后的 schema 7。 [v4.7.1 发布记录](RELEASE_4.7.1.md) · [数据库指南](../supabase/README.md)
 
 管理后台使用同源 `/api/admin`，兼容 URL 由路由表映射；无需部署旧 Supabase 管理 Edge Functions。
 

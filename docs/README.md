@@ -4,13 +4,17 @@
 
 当前版本为 **v4.7.1 / Build 2026.11.07**，扫码导入、读取完整性与发布顺序见 [发布记录](RELEASE_4.7.1.md)。
 
-现行说明核对至 `a6e0a2ca`（2026-11-28），涵盖补录模板、个人垫抽、VERSION 8 日程与首页，以及本期抽奖结果。版本记录和生产执行记录保留各自的核验时点。 [项目进展](RECENT_DELIVERY_STATUS.md)
+已发布功能核对至主站提交 `7db33656`，包括 AKEGF v1.1／v1.2、双端截图补录、文件保存回执和个人分析 schema 7。开发中的功能另列在 [12 月开发进展](RECENT_DELIVERY_STATUS.md#12-月开发进展)。
 
 ## 使用与项目进展
 
-- [项目进展](RECENT_DELIVERY_STATUS.md)：可用功能、已知限制与开发方向。
+- [项目进展](RECENT_DELIVERY_STATUS.md)记录可用功能、已知限制与发布验收。[网站周年纪念日](RECENT_DELIVERY_STATUS.md#官方导入与网站周年纪念日)按首次接入官方导入的提交日期计算，为每年 1 月 28 日。
+- 小黑盒已有新抽卡，但个人分析仍停在上一池时，先看[新卡池记录排查](OFFICIAL_IMPORT.md#新卡池没有出现在个人分析里)。
 - [官方导入与扫码](OFFICIAL_IMPORT.md)：站内登录、扫码／Token、账号区服、任务进度与失败恢复。
-- [第三方历史记录迁入](RESCUE_FILE_IMPORT.md)：endgacha.kwer.top、小助手高星 Excel 与离愁轩 Wiki 的格式和资料边界。
+- 有小黑盒截图、问卷或 AI 转换结果时，可按同一份指南完成录入、核对、保存和读取失败重试。 [截图导入与手动补录](DATA_WORKBENCH.md)
+- 已保存的内容需要撤回时，可在工作台先预览最近修改的影响范围。 [修改记录与撤回](ACCOUNT_DATA_REVISIONS.md)
+- 收到 AKEGF 文件或需要把本站记录带到其他工具时，可查阅版本、验签、私人原档和签名导出的使用范围。 [AKEGF 档案](AKEGF.md)
+- 第三方历史文件支持 Endfield Gacha 0.8.0 工作簿、endgacha.kwer.top、小助手高星 Excel 和离愁轩 Wiki。 [第三方迁入](RESCUE_FILE_IMPORT.md)
 - [文件导入、去重与失败恢复](FILE_IMPORT_RELIABILITY.md)：服务器保存进度、跨格式逐条匹配、草稿有效期、手机弹窗与删除入口。
 - [统计指标](STATS_OBSERVATION_CONTRACT.md)：单池／合池、首次样本、账号覆盖与未知数据的解释。
 - [个人手气与高光](PERSONAL_LUCK.md)：评价分档、最近三个版本、奖励跳号与后台快照更新。
@@ -30,6 +34,7 @@
 - [认证与会话](AUTH_SECURITY_HARDENING.md)：身份归属、邮箱验证、凭据撤销与 provider 集成。
 - [浏览器认证锁](SUPABASE_AUTH_LOCK_FIX.md)：后台刷新与 SDK 升级验证。
 - [个人分析 Worker](PERSONAL_ANALYSIS_WORKER.md)、[统计快照调度](STATISTICS_SCHEDULING.md)：异步计算、部署与诊断。
+- 统计维护入口汇集观测口径、调度和首次指南的设计与实现。 [统计与指南维护索引](STATS_BRANCH_SCOPE.md)
 - [个人补录分析](PERSONAL_MANUAL_ANALYSIS.md)、[手动资料与全服隔离](MANUAL_DATA_STATISTICS_EXCLUSION.md)：已知量、垫抽连续性及统计资格。
 - [模拟器引擎](SIMULATOR_ENGINE.md)：统一水位、完整继承历史、增量资源、事务存档与版本迁移。
 - [卡池阵容读取](POOL_ROSTER_READS.md)：超过 1,000 条关系的完整读取、后台失败反馈与工作台接口合同。
@@ -38,7 +43,7 @@
 
 ## API 与官方数据
 
-- [开发者 API：中文](developer-api-v1.zh-CN.md) / [English](developer-api-v1.en-US.md)。
+- 公开分析 API 提供只读目录和匿名汇总数据。 [API 文档入口](developer-api-v1.md) · [简体中文](developer-api-v1.zh-CN.md) · [English](developer-api-v1.en-US.md)
 - [绑定与官方 BOT API](integration-api.md)：私有查询范围及平台身份验证。
 - [重构导入](official-rerun-import.md)、[赠送记录处理](OFFICIAL_TRUST_TOKEN_FIX.md)：官方数据规范化与统计约束。
 
@@ -62,3 +67,5 @@
 - [v4.6.0](RELEASE_4.6.0.md)：默认新版桌面与经典主页切换。
 
 发布记录保存对应版本的变化与验证；配置与运行要求以现行专题为准。截图位于 `docs/screenshots/`，游戏图片、字体及许可证按各资源目录维护。
+
+工作台早期实施与验收过程存于[本地实施记录](DATA_WORKBENCH_IMPLEMENTATION.md)、[主站整合记录](DATA_WORKBENCH_MAIN_INTEGRATION.md)和[统计与导出消费验证](DATA_WORKBENCH_CONSUMERS_VERIFICATION.md)。11 月 6 日的工单调查及当时的验证范围见[工单处理记录](TICKET_TRIAGE_20261106.md)。

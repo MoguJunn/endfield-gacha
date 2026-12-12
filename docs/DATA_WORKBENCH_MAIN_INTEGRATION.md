@@ -1,6 +1,6 @@
 # 工作台主站整合记录
 
-截至 2026-10-17，工作台已接入主站，第三方迁入及文件导入恢复修复已推送 `main` 并部署。当前操作合同见 [第三方迁入](RESCUE_FILE_IMPORT.md)、[文件导入恢复](FILE_IMPORT_RELIABILITY.md)与[个人补录分析](PERSONAL_MANUAL_ANALYSIS.md)，最新交付见 [项目进展](RECENT_DELIVERY_STATUS.md)。
+工作台于 2026 年 10 月接入主站。现行桌面和手机入口支持 `?import=screenshot` 和 `?import=manual`，已有账号稍后加载时会继续先前选择的导入方式。问卷、截图与 JSON 录入共用补录编辑器，工作台顶部也可打开 AKEGF 私人档案。 [现行操作指南](DATA_WORKBENCH.md) · [文件导入恢复](FILE_IMPORT_RELIABILITY.md) · [AKEGF 档案](AKEGF.md) · [项目进展](RECENT_DELIVERY_STATUS.md)
 
 下文保留正式接入前的本地预览、迁移和验收记录。其中“尚未发布”、服务端口、账号样本量与 Worker 状态均指对应的历史阶段，不表示这些预览服务仍在运行，也不作为重新执行生产迁移的依据。
 

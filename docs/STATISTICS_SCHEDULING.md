@@ -2,7 +2,7 @@
 
 统计快照随 v4.6.2（PR #37）发布。新环境与计算版本升级必须先完成数据库迁移、启动 Worker 并预热快照，再切换读端。统计口径见 [STATS_OBSERVATION_CONTRACT.md](STATS_OBSERVATION_CONTRACT.md)。
 
-11 月 7 日已通过 `2026110700 / 0701 / 0704` 修复综合概览的高星／中断／保障匹配成本，正式任务恢复发布，见 [生产执行记录](PRODUCTION_MIGRATIONS_20261107.md)。本次保留既有 timer、快照规则及权限；不要为排查旧的 10 月概览再次全量失效或重复启动 Worker。个人分析当前为 schema 6，与这里的统计快照仍是独立队列。
+本指南的统计快照版本为 `public-statistics-v6`，个人分析的独立 owner／scope 队列当前使用 schema 7。11 月 7 日的 `2026110700 / 0701 / 0704` 修复了综合概览的高星、中断和保障匹配成本，当时沿用既有定时器并恢复发布。 [个人分析 Worker](PERSONAL_ANALYSIS_WORKER.md) · [11 月 7 日生产记录](PRODUCTION_MIGRATIONS_20261107.md)
 
 ## 推荐运行方式
 
@@ -32,7 +32,7 @@
 
 `history` 的语句级触发器按受影响卡池和站点账号增加修订号。一次千条上传只增加一次卡池修订号。卡池／对象目录和卡池对象关系改变时使已有结果失效；用户新增时建立空账号任务，删除时清理个人结果。
 
-后台每分钟检查队列，依据实际上传时间决定重算间隔：
+`2026112908` 将队列维护与领取任务分开。`run_statistics_worker_maintenance()` 在到期时持锁，每分钟最多更新一次活动统计、刷新周期及过期任务。`claim_statistics_job()` 使用维护后记录的周期领取任务。刷新间隔由最近的上传活动决定。
 
 - 最近 10 分钟至少 5 位上传者，或至少 1,000 条新增／修改／删除：公共统计15分钟，个人统计5分钟。
 - 不满足上项，但最近 60 分钟有变化：30 分钟。
@@ -58,7 +58,7 @@ PR #43 的 `2026100601_reuse_pool_counts_for_catalog_groups.sql` 已修正目录
 
 手气算法与其他个人统计一起在独立 Node Worker 计算，复用同次读取的完整历史；Vercel 的 `personal_statistics` 只做鉴权和快照读取。发布新算法后应按既有队列串行预热，避免在访问请求中重扫历史，或一次启动多个实例全量重建。全份个人快照可能包含较大图鉴和范围统计，后续精简接口须在数据库读取投影阶段减量，仅在 Vercel 收到完整 JSON 后删字段不能消除数据库传输与反序列化开销。
 
-个人分析 schema 6 与手气评价 `luck.version=1` 属于两条队列。仅升级 `personal_analysis_snapshots` 不会补齐 `statistics_snapshots` 的 owner 手气字段；已经标记 `public-statistics-v6` 且数据未变的旧 owner 快照也不会自动重新领取。`2026103101_backfill_personal_luck.sql` 提供只允许 service role 调用的补算读取与发布函数，配合 `scripts/run-personal-luck-backfill.mjs` 只计算缺失的手气结果。发布在同一事务锁定任务和快照，校验修订、已发布修订和租约；导入或目录变化后拒绝合并旧结果。成功时只加入 `luck` 并同步推进修订以使浏览器缓存失效，其他统计的计算时间与刷新安排保持不变。无历史账号复用已完成空快照，输出空手气账号列表。
+个人分析与手气评价 `luck.version=1` 属于两条队列。仅升级 `personal_analysis_snapshots` 不会补齐 `statistics_snapshots` 的 owner 手气字段；已经标记 `public-statistics-v6` 且数据未变的旧 owner 快照也不会自动重新领取。`2026103101_backfill_personal_luck.sql` 提供只允许 service role 调用的补算读取与发布函数，配合 `scripts/run-personal-luck-backfill.mjs` 只计算缺失的手气结果。发布在同一事务锁定任务和快照，校验修订、已发布修订和租约；导入或目录变化后拒绝合并旧结果。成功时只加入 `luck` 并同步推进修订以使浏览器缓存失效，其他统计的计算时间与刷新安排保持不变。无历史账号复用已完成空快照，输出空手气账号列表。
 
 补算脚本需在服务器既有 `/run/lock/endfield-analysis-workers.lock` 下运行，保留容器 CPU／内存限制；单进程最多重叠三个独立 owner 的读取，默认10分钟预算或5000项后结束，不创建额外的原始历史文件。候选查询先按元数据截取最多20项，再读取这些快照中的 JSON 标记，返回 `needsLuck`；已完成整页仍推进游标，避免先扫描全部大快照再排序造成超时。运行完成后按缺失手气数量、发布冲突和失败计数核验，变化中的账号仍由正常 Worker 计算。隔离 SQL 验证：临时安装 `@electric-sql/pglite` 到 `.agent-tmp`，然后运行 `node scripts/verify-personal-luck-backfill.mjs`，覆盖有界分页、已完成整页继续扫描、修订变化、活动租约、重复发布、非手气字段和原计算时间保留及函数权限。
 
@@ -107,7 +107,7 @@ PR #43 的 `2026100601_reuse_pool_counts_for_catalog_groups.sql` 已修正目录
 3. 创建仅服务账号／管理员可读的 `/etc/endfield/statistics.env`，填入 `SUPABASE_URL` 和 `SUPABASE_SECRET_KEY`（或 `SUPABASE_SERVICE_ROLE_KEY`），同时设置 `NODE_ENV=production`。不要使用浏览器发布密钥，不要把文件加入仓库。
 4. 安装仓库的 service／timer 到 `/etc/systemd/system/`，运行 `systemctl daemon-reload`、`systemctl enable --now endfield-statistics.timer`。此动作会开始真实后台计算；先确认没有已有实例，避免重复启动。
 5. 用 `journalctl -u endfield-statistics.service` 查看结果。脚本默认每轮最多8项，生产 Docker 单元设置500项，均保留约4分钟领取预算；单次任务最多可令总时长超过预算一个任务，service 上限8分钟。首次会建立所有公开卡池及已有账号结果，需要等待队列处理。
-6. 确认公开卡池、五类合池和旧统计已有匹配 `shared/statisticsRefreshPolicy.js` 当前常量的 `public-statistics-v6` 快照，个人统计也已预热，再发布前端／API。独立个人分析队列另需 schema 6，二者不是同一版本字段。服务端必须持有同一项目的服务密钥。
+6. 确认公开卡池、五类合池和旧统计均已有匹配 `shared/statisticsRefreshPolicy.js` 的 `public-statistics-v6` 快照，个人统计也已预热。另行核对个人分析队列及其读端均使用 schema 7，再发布前端和 API。服务端使用同一项目的服务密钥。
 
 可在数据库管理会话只读检查，不输出账号标识：
 

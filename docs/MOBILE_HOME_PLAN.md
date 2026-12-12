@@ -16,6 +16,15 @@
 - `HomeLandingDemo mobile` 只作为开发预览；正式页复用共享业务模块，并使用手机纵向布局。
 - 复用现有卡池日程、版本配置、公告、主题与中英文能力，不增加新数据库表或独立首页数据源。
 - 社区活动复用 `CommunityActivitySection`，本期活动窗口默认显示 `RegulationLotteryCard`，截止后隐藏推广；社区与版本页仍可切换。站内功能使用手机路由，独立抽奖页使用同源 `/lottery/`。
+- 手机卡池页的「导入与补录」使用双端共用的选择框。「小黑盒截图导入」直达 `/m/data-workbench?import=screenshot`，「手动补录」使用 `?import=manual`。账号清单和名单加载完成后，工作台接着打开所选窗口。 [手机截图与补录步骤](DATA_WORKBENCH.md)
+
+## 开发中的卡池详情
+
+12 月开发版中，手机首页的当前寻访和轮换计划、统计页的单池视图都可打开「卡池详情」。弹窗列出开放时间、结束时间、UP、适用机制和公开名单。点「查看该池全服统计」可直接查看该池的公开数据。若想查看自己的新抽卡，先[同步官方记录](OFFICIAL_IMPORT.md#新卡池没有出现在个人分析里)。
+
+`MobileLayout.jsx` 在 `/m/` 或 `/m/stats` 上读取 `banner` 参数并打开 `MobileBannerDetail.jsx`。从页面打开时，返回操作沿用浏览历史。直接访问带参数的网址时，返回只移除 `banner`，保留其他查询条件。跳到单池统计使用 `/m/stats?poolId=…`。
+
+验收时分别检查名单读取失败、部分或旧名单、已确认空名单。读取失败时可点「重试」。若弹窗只拿到目录里的六星名单，应显示来源提示。相关测试见 `MobileBannerDetail.test.jsx` 和 `PoolStatisticsWorkspace.test.jsx`。
 
 ## 验收标准
 

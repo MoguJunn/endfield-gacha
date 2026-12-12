@@ -1,16 +1,16 @@
 # 个人分析快照 Worker 调度
 
 个人分析快照由独立 Worker 异步生成；`/api/personal-analysis-worker` 是受保护的 HTTP 入口。
-当前自托管生产使用既有服务器定时器运行 schema 6 算法，历史 `pg_cron + pg_net`
+当前自托管生产使用既有服务器定时器运行 schema 7 算法，历史 `pg_cron + pg_net`
 派发保留但不重复接管。新环境按实际部署选择同机或 HTTP 调度，不使用 Vercel 高频 Cron。
 
 个人 owner/account 分析 Worker 与公共／个人统计的独立 Docker Worker 是不同链路，后者见 [STATISTICS_SCHEDULING.md](STATISTICS_SCHEDULING.md)。发布涉及分析能力时，须核对实际执行的源码／镜像或 HTTP 不可变部署地址，并重建受影响快照；主站部署成功不能代替该核验。
 
 ## 当前快照合同
 
-当前目标为 **schema 6**，由 `2026103100_personal_win_rate_guarantee.sql` 升级；手气字段补算、快照修订和 Worker 交付见 [v4.7.0](RELEASE_4.7.0.md)。11 月 7 日核验继续沿用服务器定时器，没有改回旧 HTTP 分发，见 [生产检查](PRODUCTION_MIGRATIONS_20261107.md)。不能将历史 schema 3／5 Worker 用于现行读端。
+当前目标为 **schema 7**。`shared/personalAnalysisVersion.js` 定义读写双方的版本，`2026112904_personal_six_star_classification.sql` 更新 owner 和 scope 的默认值，并为低于 7 的已有状态递增修订、排队重建。新版快照区分目标、偏移与待定六星，赠送和保障分别展示。公共统计队列另用 `public-statistics-v6`。 [六星来源与不歪率](STATS_OBSERVATION_CONTRACT.md#个人卡池页的六星来源与不歪率) · [数据库指南](../supabase/README.md)
 
-10 月 14 日曾从 schema 3 升级到 5，并用同机 `endfield-personal-analysis-upgrade.timer` 接管；原派发入口返回 `reason=server_timer`，Vault 中 URL 和密钥保留。这个配置来源及串行锁见 [当时迁移记录](PRODUCTION_WORKBENCH_MIGRATIONS_20261014.md)。恢复远程派发前必须发布当前 schema 6 Worker、恢复受控派发并验证真实发布，再处理同机 timer，不能同时运行两套无协调调度。
+10 月 14 日从 schema 3 升至 5 时由同机 `endfield-personal-analysis-upgrade.timer` 接管，原派发入口返回 `reason=server_timer`。v4.7.0 的 `2026103100` 升至 schema 6，11 月 7 日核验仍使用服务器定时器。恢复远程派发时应核对目标 Worker 与当前 schema 匹配，确认发布结果并协调既有 timer。 [10 月执行记录](PRODUCTION_WORKBENCH_MIGRATIONS_20261014.md) · [v4.7.0 发布记录](RELEASE_4.7.0.md) · [11 月生产检查](PRODUCTION_MIGRATIONS_20261107.md)
 
 v4.6.4 使用个人分析 schema 3；模拟器继承合同为 2，完整历史编码为 1，本地会话版本为 2。Worker 使用完整可见卡池目录及当前用户个人池生成投影，零抽目标池也参与共享水位和情报书目标装配。
 
@@ -26,13 +26,19 @@ v4.6.4 使用个人分析 schema 3；模拟器继承合同为 2，完整历史�
 
 发布后核对 **38 位用户**的个人分析汇总及个人统计，以及 **40 个游戏账号**的时间线，均已发布最新修订。线上复核确认能恢复的付费六星间隔显示为已知，免费十连节点继续使用原有计数。相关 14 个测试文件共 148 项通过。发布期间另一项 `public_analytics` 计算返回 PostgreSQL `53100`，当时主机磁盘使用率为 99%。这些是当次发布结果，当前队列状态按下文检查。
 
+## 个人分析缺少新卡池时的排查顺序
+
+1. 核对网站账号、游戏 UID、区服、卡池 ID 和开池时间。分别检查 `history` 中的最后抽卡时间、最后写入时间和本期条数。若用户做过整池补录，还要核对补录范围。快照只能反映已保存的数据。
+2. 若缺少官方明细，先核对最近一次同步的角色、卡池分布、新增量与失败提示。没有新记录时，后端可以成功结束而不创建 `official_import_tasks` 暂存任务。`backend_import_jobs` 的已完成、失败或取消任务也会在最后更新 7 天后清理。单凭任务表为空无法判断用户是否尝试过同步。 [用户自查步骤](OFFICIAL_IMPORT.md#新卡池没有出现在个人分析里)
+3. 若明细已保存，分别检查网站用户和游戏账号两个范围的 `history_revision` 与 `snapshot_revision`，并核对快照的 `input_revision`、schema 和 `computed_at`。修订落后或计算失败时检查调度与队列。修订一致且已覆盖本期记录时，继续检查页面所选账号、区服和卡池筛选。
+
 ## 文件导入后的数量核对
 
 2026-10-17 的文件导入修复先核对服务器完整明细，每批保存确认后才更新进度，全部写入完成后请求个人快照刷新。文件预览的识别条数、本机可能为空的 `history`、账号清单 `recordCount` 及所选视图的抽数不是同一个完成信号。
 
 若总览仍显示较少记录，先核对相同 UID／区服的真实已保存数量与文件保存回执，再检查 owner/scope 修订、`availability` 和计算时间。只保存文件前几批时，Worker 正确计算部分已存记录也无法补齐缺少的明细；已存完整而修订滞后时才沿本指南检查队列。保存后读取旧快照不能被当作整份文件丢失，也不应据此清空账号重新上传。
 
-客户端恢复与格式边界见 [文件导入恢复](FILE_IMPORT_RELIABILITY.md)；个人补录是否影响已知量见 [个人补录分析](PERSONAL_MANUAL_ANALYSIS.md)。10 月 17 日文件修复当时沿用 schema 5，没有新增迁移；当前扫码／Token 导入完成后同样应核对服务端保存与 schema 6 快照更新，见 [官方导入](OFFICIAL_IMPORT.md)。
+当前普通文件写入以服务端批次回执核对，扫码／Token 导入以官方任务收据核对，两者保存后均可检查 schema 7 快照的修订与发布时间。AKEGF 私人档案独立保存，查看其内容时请打开工作台的私人档案入口。 [文件导入恢复](FILE_IMPORT_RELIABILITY.md) · [官方导入](OFFICIAL_IMPORT.md) · [AKEGF 档案](AKEGF.md)
 
 ## 原发布调度方式
 
@@ -55,7 +61,7 @@ HTTP 状态还需通过 `personal_analysis_worker_dispatches` 与 `net._http_res
 
 ## 必需配置
 
-本节的 Vercel／Vault 配置用于 HTTP 调度环境。当前同机生产应保留现有进程环境、锁与定时器，先核对实际 schema 6 任务发布，不因下文历史配置而覆盖运行方式。
+本节的 Vercel／Vault 配置用于 HTTP 调度环境。同机生产核对现有进程环境、锁、定时器以及实际的 schema 7 任务发布。
 
 ### Vercel Production
 
@@ -152,7 +158,7 @@ Migration 177 增加 `priority_requested_at`。分析 API 发现当前用户的 
 
 ## 验证
 
-1. 核对目标环境实际使用的同机或 HTTP 调度，确认执行代码为 schema 6。
+1. 核对目标环境实际使用的同机或 HTTP 调度，确认执行代码、owner／scope 状态与读端均为 schema 7。
 2. 同机方式检查既有 timer、串行锁、领取及发布日志；HTTP 方式检查 Vault 配置、active cron、dispatch 与响应，不打印解密值。
 3. 等待正常周期，检查 `personal_analysis_snapshots` 的修订、错误和实际发布，确认活跃用户优先消费。
 4. HTTP 200 只表示接口成功响应；还需检查成功发布数和 stale，队列为空无需为测试而全量失效。

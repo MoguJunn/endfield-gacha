@@ -2,7 +2,7 @@
 
 这份文件只保留“从哪里开始读代码”的索引。系统边界、数据流、缓存和数据库分层详见 [ARCHITECTURE.md](ARCHITECTURE.md)；部署、环境变量和维护命令详见 [PROJECT_GUIDE.md](PROJECT_GUIDE.md)。
 
-当前索引包含 `v4.7.1` 及截至 `a6e0a2ca`（2026-11-28）的发布后修复。 [版本记录](RELEASE_4.7.1.md) · [项目进展](RECENT_DELIVERY_STATUS.md)
+当前索引包含 `v4.7.1` 及截至 `7db33656` 的发布后修复。 [版本记录](RELEASE_4.7.1.md) · [项目进展](RECENT_DELIVERY_STATUS.md)
 
 武器池时间管理入口：`shared/weaponPoolSchedule.js`（自动识别／三期截止预览）、`src/components/admin/pools/PoolEditDialog.jsx`（关联选择及一键填入）、`src/hooks/admin/usePools.js`（草稿和保存）、`supabase/migrations/2026100701_weapon_character_pool_schedule.sql`（持久关联与 RPC）。独立日历数据库时间优先规则位于 `endfield-version-calendar/lib/calendar-core.js`；说明见 [卡池时间管理](POOL_SCHEDULE_MANAGEMENT.md)。
 
@@ -24,6 +24,7 @@
 | 首页 | `src/components/home/DesktopHomeDemo.jsx`（默认） / `HomePage.jsx`（经典） | `src/mobile/views/MobileHomeView.jsx`（复用 `DesktopHomeDemo mobile`） |
 | 全服统计 | `src/components/SummaryView.jsx` | `src/mobile/views/MobileStatsView.jsx` |
 | 卡池详情 | `src/components/app/DesktopDashboardWorkspace.jsx` | `src/mobile/views/MobileDashboardView.jsx` |
+| 导入与补录工作台 | `/data-workbench` | `/m/data-workbench`，共用 `src/features/data-workbench/DataWorkbenchPage.jsx` |
 | 模拟器 | `src/features/simulator/GachaSimulator.jsx` | `src/mobile/views/MobileSimulatorView.jsx` |
 | 设置 | `src/components/SettingsPanel.jsx` | `src/mobile/views/MobileSettingsView.jsx` |
 | 工单 | `src/components/TicketPanel.jsx` | `src/mobile/views/MobileTicketView.jsx` |
@@ -88,8 +89,8 @@
 
 ### 文件迁入与手机交互定位
 
-- 解析、格式归一化、导出：`src/utils/dataImportFileParser.js`、`dataFormatRegistry.js`、`dataImport.js`、`dataExport.js`；kwer 的 `importFreeStatusKnown` 只表示来源是否给出免费字段，不是数据库新增列。
-- 服务端已有明细核对、100 条批次回执、失败预览和重试：`src/hooks/app/useDataExportImport.js`、`src/hooks/app/useCloudSync.js`、`src/services/accountGachaDataService.js`；单次标签页草稿：`src/utils/importPendingDraft.js`。
+- `src/utils/dataImportFileParser.js` 解析包含 0.8.0 重构工作表的 XLSX，同目录的 `dataFormatRegistry.js`、`dataImport.js` 和 `dataExport.js` 处理格式、规范化和导出。`importFreeStatusKnown` 传入明细的 `import_free_status_known` 列。
+- `src/hooks/app/useDataExportImport.js` 和 `src/hooks/app/useCloudSync.js` 分批调用私有账号 API。`save_file_history_rows` 在数据库逐批去重并返回回执，`src/utils/importPendingDraft.js` 管理按网站用户和标签页隔离的 IndexedDB 预览及进度。
 - 跨格式逐条消耗、真实序号优先与缺字段匹配：`src/utils/importHistoryMerge.js`；回归：`src/utils/__tests__/importHistoryMerge.test.js`、`src/hooks/app/__tests__/useDataExportImport.test.jsx`。
 - 小助手／Wiki 适配与补录合并：`src/utils/rescueImport.js`、`src/services/rescueImportService.js`；通用补录传输：`src/services/workbenchTransferService.js`。
 - 文件选择、账号确认与进度：`src/components/modals/DataImportWizardModal.jsx`、`GachaModals.jsx`；工作台确认弹窗挂载到页面根层：`src/features/data-workbench/WorkbenchFileImport.jsx`。
@@ -97,6 +98,13 @@
 - 个人补录由 `src/utils/personalAnalysisData.js` 投影，`src/utils/statisticsContinuity.js` 计算缺口及保底连续性。 [垫抽规则](PERSONAL_MANUAL_ANALYSIS.md#整池补录与垫抽连续性)
 - 设置删除入口：`src/components/SettingsPanel.jsx`、`src/mobile/views/MobileSettingsView.jsx`、`src/hooks/app/usePersonalGameAccounts.js`；手机弹窗高度及层级：`src/index.css` 的 `.mobile-ux-modal`。
 - 格式合同检查：`scripts/verify-data-format-registry.mjs`；用户操作及开发边界见 [文件导入恢复](FILE_IMPORT_RELIABILITY.md)和[第三方迁入](RESCUE_FILE_IMPORT.md)。
+
+### 工作台编辑与 AKEGF
+
+- 双端选择入口为 `src/features/import/ImportMethodDialog.jsx` 和 `src/hooks/app/useImportMethodSelection.js`。工作台内的 `DataWorkbenchPage.jsx` 保留待打开的导入方式，`WorkbenchAccountEditor.jsx` 在名单和账号加载后进入对应流程。 [工作台使用指南](DATA_WORKBENCH.md)
+- `src/features/data-workbench/WorkbenchScreenshotImport.jsx` 与 `xhh/` 处理截图识别。`WorkbenchJsonWorkspace.jsx` 接收问卷、截图和 AI 转换结果，复用 `src/components/ui/JsonReviewEditor.jsx` 与 `RecordReviewTimeline.jsx`。普通文件确认框由 `src/components/modals/FileRecordReview.jsx` 提供只读核对。
+- `src/utils/akegfFormat.js`、`akegf.js` 和 `akegfSignature.js` 负责格式、账号分组与验签。`src/components/modals/AkegfArchivePreview.jsx` 显示验签状态，`src/features/data-workbench/WorkbenchAkegfArchives.jsx` 管理已保存原档。 [AKEGF 档案](AKEGF.md)
+- `api/_lib/akegfArchives.js` 负责服务端验签、原档存取与签名。`api/_routes/root/data-workbench.js` 处理私人档案，`api/_routes/root/account-gacha-data.js` 处理 `mode=akegf-export`。对应迁移为 `2026112912_private_akegf_archives.sql`、`2026112913_akegf_official_history_evidence.sql`。
 
 ## Vercel API
 
@@ -124,7 +132,7 @@
 ### 扫码、首页及部署补充入口
 
 - 国服扫码界面：`src/features/import/components/OfficialQrLogin.jsx`；流程：`src/features/import/useOfficialImportController.js`；设备上下文：`src/utils/officialQrDevice.js`；HTTP 调用：`src/utils/endfieldAuthChain.js`。使用流程见 [官方导入](OFFICIAL_IMPORT.md)，完整后端源码及协议说明由维护者私有提供。
-- 个人手气与高光：`docs/PERSONAL_LUCK.md`；当前个人分析 schema 6 的构建和消费入口见 [Worker 指南](PERSONAL_ANALYSIS_WORKER.md)。
+- 个人手气与高光见 [手气说明](PERSONAL_LUCK.md)，个人分析 schema 7 的构建和消费入口见 [Worker 指南](PERSONAL_ANALYSIS_WORKER.md)。
 - 本期活动配置：`shared/regulationLottery.js`；活动组件／字体样式／自动延续：`src/lottery/`；可重复构建补丁：`scripts/lottery-regulation-theme.mjs`、`scripts/lottery-session-integration.mjs`、`scripts/build-lottery-subapp.mjs`。
 - 主站会话延续：`src/hooks/auth/useSummerLotterySsoContinuation.js`；票据签发：`api/_routes/root/summer-lottery-sso.js`；受信任域名解析：`shared/lotterySiteUrls.js`。当前和往期素材位于 `src/assets/lottery/`。
 - 本地活动预览／公开配置准备：`scripts/preview-regulation-lottery.mjs`、`scripts/prepare-regulation-lottery.mjs`；两者不操作生产报名或开奖。
@@ -188,7 +196,8 @@
 | 目录保存复用单池计数 | `supabase/migrations/2026100601_reuse_pool_counts_for_catalog_groups.sql` |
 | 限定武器同期角色关联 | `supabase/migrations/2026100701_weapon_character_pool_schedule.sql`、`supabase/tests/weapon-character-pool-schedule.sql` |
 | 原 schema 3 升级／模拟器继承合同 2 | `supabase/migrations/2026100901_simulator_inheritance_v2.sql`、`scripts/verify-simulator-inheritance-v2-sql.mjs` |
-| 当前个人分析 schema 6／手气补算 | `shared/personalAnalysisVersion.js`、`supabase/migrations/2026103100_personal_win_rate_guarantee.sql`、`2026103101_backfill_personal_luck.sql` |
+| 个人分析 schema 7 与六星分类 | `shared/personalAnalysisVersion.js`、`supabase/migrations/2026112904_personal_six_star_classification.sql` |
+| schema 6 阶段的保障与手气补算 | `supabase/migrations/2026103100_personal_win_rate_guarantee.sql`、`2026103101_backfill_personal_luck.sql` |
 | 卡池阵容完整读取 | `supabase/migrations/2026101101_complete_pool_roster_reads.sql`、`api/_routes/root/pool-rosters.js`、`api/_routes/root/admin-pools.js` |
 | 已执行的重构日期与维护截止修正 | `supabase/manual/data-backfill/20261007_fill_danqing_reconstruction_weapon_dates.sql`、`20261007_correct_reconstruction_maintenance_end.sql` |
 | 静态头像 | `public/avatars/` |

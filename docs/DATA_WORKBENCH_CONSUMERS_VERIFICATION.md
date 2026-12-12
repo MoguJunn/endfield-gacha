@@ -1,6 +1,6 @@
 # 主站数据校对工作台：统计 / 资源 / 导出消费链验证说明
 
-截至 2026-10-17 的现行合同：工作台补录用于个人分析，全服统计与公开排名继续隔离；见 [个人补录分析](PERSONAL_MANUAL_ANALYSIS.md)和[统计排除规则](MANUAL_DATA_STATISTICS_EXCLUSION.md)。文件保存先读取服务端完整明细，明细或补录失败均保留预览；重试核对已存数据后继续。格式与失败恢复见 [第三方迁入](RESCUE_FILE_IMPORT.md)和[文件导入说明](FILE_IMPORT_RELIABILITY.md)。
+当前工作台补录用于个人分析，全服统计与公开排名按整池排除规则取数。普通文件明细按数据库批次回执确认，AKEGF 私人原档独立保存。 [个人补录分析](PERSONAL_MANUAL_ANALYSIS.md) · [统计排除规则](MANUAL_DATA_STATISTICS_EXCLUSION.md) · [文件导入与恢复](FILE_IMPORT_RELIABILITY.md) · [AKEGF 档案](AKEGF.md)
 
 本文下方是开发阶段的消费链验证记录；当时的迁移编号、公共补录展示、“尚未应用”及“未提交”不作为当前发布状态。站内 JSON 的 `supplements` 备份合同继续使用，文件多批保存不能等同于工作台单次原子提交。
 
