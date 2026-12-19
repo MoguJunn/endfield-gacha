@@ -130,6 +130,50 @@ function createQueryClient(state, { rowLimit = 1000, failPage, changeCount, fail
 }
 
 describe('reconcileOfficialPoolIds', () => {
+  it('复刻正式 ID 只接续同规则的前瞻池，保留系列期次和抽卡期次', async () => {
+    const common = { name: '同名池', type: 'extra', start_time: '2026-12-16T04:00:00Z', up_character: '同名' };
+    const character = { ...common, pool_id: 'joint_manual_extra_pool_104dzt_20261216_re1zei',
+      extra_subtype: 'reconstruction', extra_rule_profile: 'reconstruction_character_v1', extra_series_phase: 2 };
+    const weapon = { ...common, pool_id: 'joint_manual_extra_pool_1g3vrj_20261216_1gs6xr',
+      extra_subtype: 'reconstruction_claim', extra_rule_profile: 'reconstruction_weapon_v1', extra_series_phase: 1 };
+    const state = {
+      pools: [character, weapon],
+      history: [character, weapon].map(pool => ({ pool_id: pool.pool_id, pool_version: 1 })),
+    };
+    const result = await reconcileOfficialPoolIds(createQueryClient(state), [
+      { ...common, pool_id: 'rerun_chr_wulfa' },
+      { ...common, pool_id: 'rerun_wpn_wulfa' },
+    ]);
+    expect(result).toMatchObject({ migrated: 2, skipped: 0, created: 0 });
+    expect(state.rpcCalls.map(call => call.args.p_manual_pool_id)).toEqual([character.pool_id, weapon.pool_id]);
+    expect(state.pools).toMatchObject([
+      { pool_id: 'rerun_chr_wulfa', extra_rule_profile: character.extra_rule_profile, extra_series_phase: 2 },
+      { pool_id: 'rerun_wpn_wulfa', extra_rule_profile: weapon.extra_rule_profile, extra_series_phase: 1 },
+    ]);
+    expect(state.history).toEqual([{ pool_id: 'rerun_chr_wulfa', pool_version: 1 }, { pool_id: 'rerun_wpn_wulfa', pool_version: 1 }]);
+  });
+
+  it('缺少开池时间时不能只凭同一 UP 把首发或其他复刻归到绯红瑰宝', async () => {
+    const preview = { pool_id: 'joint_manual_extra_pool_104dzt_20261216_re1zei', name: '绯红瑰宝（前瞻）',
+      type: 'extra', up_character: '洛茜', start_time: '2026-12-16T04:00:00Z',
+      extra_subtype: 'reconstruction', extra_rule_profile: 'reconstruction_character_v1',
+      extra_series_key: 'reconstruction_version_8', extra_series_phase: 2 };
+    const state = { pools: [preview], history: [{ pool_id: preview.pool_id, pool_version: 1 }], rpcCalls: [] };
+    const client = createQueryClient(state);
+    const result = await reconcileOfficialPoolIds(client, [
+      { pool_id: 'special_1_1_2', type: 'limited', name: '狼珀', up_character: '洛茜' },
+      { pool_id: 'rerun_chr_other', type: 'extra', name: '其他重构池', up_character: '洛茜',
+        extra_series_key: 'other', extra_series_phase: 1 },
+    ]);
+    expect(result.migrated).toBe(0);
+    expect(state.rpcCalls).toHaveLength(0);
+    expect(state.history[0].pool_id).toBe(preview.pool_id);
+    const correct = await reconcileOfficialPoolIds(client, [{ pool_id: 'rerun_chr_wulfa', type: 'extra', name: '绯红瑰宝#1' }]);
+    expect(correct.migrated).toBe(1);
+    expect(state.history[0].pool_id).toBe('rerun_chr_wulfa');
+    expect(state.pools.find(pool => pool.pool_id === 'rerun_chr_wulfa')).toMatchObject({ name: '绯红瑰宝', extra_series_phase: 2 });
+  });
+
   it('preserves existing pool metadata beyond a server-capped first page', async () => {
     const target = { pool_id: 'special_target', name: '目标池', type: 'limited', description: '保留说明', banner_url: '/keep.png', locked: true, user_id: 'managed-owner', featured_characters: ['chr_keep'] };
     const state = {

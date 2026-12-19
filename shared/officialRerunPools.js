@@ -1,6 +1,14 @@
-import { getCanonicalExtraPoolMetadata } from './extraPoolSubtype.js';
+import { EXTRA_POOL_RULE_PROFILES, getCanonicalExtraPoolMetadata } from './extraPoolSubtype.js';
 
 export const RERUN_CHARACTER_TYPE = 'E_CharacterGachaPoolType_Rerun';
+
+export function getOfficialRerunIdProfile(poolId) {
+  const match = /^rerun_(chr|wpn)_[a-z0-9]+(?:_[a-z0-9]+)*$/i.exec(String(poolId ?? '').trim());
+  if (!match) return null;
+  return match[1].toLowerCase() === 'chr'
+    ? EXTRA_POOL_RULE_PROFILES.RECONSTRUCTION_CHARACTER
+    : EXTRA_POOL_RULE_PROFILES.RECONSTRUCTION_WEAPON;
+}
 
 export function getOfficialRerunProfile(record = {}, context = {}) {
   const sourceType = record.sourcePoolType || record.poolType || record.pool_type || context.poolType;

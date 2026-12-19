@@ -4,7 +4,8 @@ import {
   fetchPublicApiJson,
   shouldAllowPublicSupabaseFallback,
 } from './publicResourceClient';
-import { getCanonicalExtraPoolSubtype } from '../../shared/extraPoolSubtype.js';
+import { getCanonicalExtraPoolSubtype, getExpectedExtraPoolSubtype, getExtraPoolRuleProfile } from '../../shared/extraPoolSubtype.js';
+import { getOfficialRerunIdProfile } from '../../shared/officialRerunPools.js';
 import { isContributorDemoModeEnabled } from '../dev/contributorDemoMode.js';
 import {
   getContributorDemoSandboxSnapshot,
@@ -243,8 +244,14 @@ export function mergePoolCollections(primaryPools = [], fallbackPools = []) {
   const promotionKey = pool => {
     const target = normalizeEntityNameForMatch(pool.up_character);
     const starts = Date.parse(pool.start_time);
-    return target && Number.isFinite(starts)
-      ? JSON.stringify([normalizeRemotePoolType(pool.type), target, starts]) : null;
+    if (!target || !Number.isFinite(starts)) return null;
+    const type = normalizeRemotePoolType(pool.type);
+    // 重构寻访与申领同属 extra，可能同时开池。旧版武器前瞻也曾使用角色子类。
+    const subtype = type === 'extra'
+      ? getExpectedExtraPoolSubtype(getOfficialRerunIdProfile(pool.id) || getExtraPoolRuleProfile(pool))
+        || getCanonicalExtraPoolSubtype(pool)
+      : null;
+    return JSON.stringify([type, subtype, target, starts]);
   };
   const officialByKey = new Map();
   for (const pool of pools) {

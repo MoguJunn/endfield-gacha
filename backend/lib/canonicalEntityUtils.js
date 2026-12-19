@@ -1,3 +1,5 @@
+import { getOfficialRerunIdProfile } from '../../shared/officialRerunPools.js';
+
 function normalizeInput(value) {
   return typeof value === 'string' ? value.trim() : '';
 }
@@ -138,6 +140,7 @@ export function classifyPoolIdSource(poolId) {
     || normalized.startsWith('special_')
     || normalized.startsWith('weponbox_')
     || normalized.startsWith('weaponbox_')
+    || getOfficialRerunIdProfile(normalized)
   ) {
     return 'official';
   }

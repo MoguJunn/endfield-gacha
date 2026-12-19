@@ -13,7 +13,9 @@ import {
 import {
   getCanonicalExtraPoolMetadata,
   getCanonicalExtraPoolSubtype,
+  getExpectedExtraPoolSubtype,
 } from '../../shared/extraPoolSubtype.js';
+import { getOfficialRerunIdProfile, getRerunBaseName } from '../../shared/officialRerunPools.js';
 
 const CATALOG_PAGE_SIZE = 200;
 const MIN_POOL_MATCH_SCORE = 40;
@@ -185,7 +187,8 @@ function normalizePoolCandidate(pool, options = {}) {
   if (!poolId || !isOfficialImportPoolId(poolId, options)) {
     return null;
   }
-  const type = normalizePoolType(pool?.type || pool?.pool_type || pool?.poolType);
+  const rerunProfile = getOfficialRerunIdProfile(poolId);
+  const type = rerunProfile ? 'extra' : normalizePoolType(pool?.type || pool?.pool_type || pool?.poolType);
   const extraMetadata = type === 'extra'
     ? getCanonicalExtraPoolMetadata(pool)
     : {
@@ -194,10 +197,15 @@ function normalizePoolCandidate(pool, options = {}) {
         extra_series_key: null,
         extra_series_phase: null,
       };
+  if (rerunProfile) {
+    extraMetadata.extra_rule_profile = rerunProfile;
+    extraMetadata.extra_subtype = getExpectedExtraPoolSubtype(rerunProfile);
+  }
 
+  const name = normalizeText(pool?.name || pool?.pool_name || pool?.poolName);
   return {
     pool_id: poolId,
-    name: normalizeText(pool?.name || pool?.pool_name || pool?.poolName) || poolId,
+    name: (rerunProfile ? getRerunBaseName(name) : name) || poolId,
     type,
     ...extraMetadata,
     start_time: pool?.start_time || pool?.startTime || null,
@@ -250,15 +258,19 @@ function scorePoolCandidate(officialPool, manualPool) {
     && getCanonicalExtraPoolSubtype(manualPool) === 'reconstruction_claim'
     && manualProfile === 'reconstruction_weapon_v1';
 
-  if (officialType !== manualType && !isReconstructionCharacterMatch && !isReconstructionWeaponMatch) {
-    return 0;
-  }
+  // 已知重构 ID 必须匹配同一规则。旧来源没有规则字段时仍须核对池名。
+  const officialProfile = officialPool.extra_rule_profile;
+  const reconstructionMatch = isReconstructionCharacterMatch || isReconstructionWeaponMatch;
+  if (officialProfile?.startsWith('reconstruction_') && !reconstructionMatch) return 0;
+  if (reconstructionMatch && officialProfile && manualProfile !== officialProfile) return 0;
+  if (officialType !== manualType && !reconstructionMatch) return 0;
 
   let score = 0;
   const officialUpKey = normalizeNameKey(officialPool?.up_character);
   const manualUpKey = normalizeNameKey(manualPool?.up_character);
-  const officialNameKey = normalizeNameKey(officialPool?.name);
-  const manualNameKey = normalizeNameKey(manualPool?.name);
+  const officialNameKey = normalizeNameKey(reconstructionMatch ? getRerunBaseName(officialPool.name) : officialPool.name);
+  const manualNameKey = normalizeNameKey(reconstructionMatch ? getRerunBaseName(manualPool.name) : manualPool.name);
+  if (reconstructionMatch && (!officialNameKey || officialNameKey !== manualNameKey)) return 0;
 
   if (officialUpKey && manualUpKey && officialUpKey === manualUpKey) {
     score += 60;
