@@ -38,6 +38,23 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('integrated personal luck overview', () => {
+  it('loads the full collection only on expansion and rejects a result belonging to another owner', async () => {
+    const renderStatistics = vi.fn(full => <span>{full.collection}</span>);
+    mocks.load.mockResolvedValueOnce(response(snapshot))
+      .mockResolvedValueOnce({ data: { collection: 'other' }, meta: { ownerId: 'other' } })
+      .mockResolvedValueOnce(response({ ...snapshot, collection: 'full' }));
+    render(<I18nProvider initialLocale="zh-CN"><PersonalLuckOverview renderStatistics={renderStatistics} /></I18nProvider>);
+    const trigger = await screen.findByText('更多统计与图鉴');
+    expect(mocks.load).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({ ownerId: 'owner', luckOnly: true }));
+    fireEvent.click(trigger);
+    await screen.findByRole('alert');
+    expect(renderStatistics).not.toHaveBeenCalled();
+    fireEvent.click(trigger);
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    fireEvent.click(trigger);
+    await screen.findByText('full');
+    expect(mocks.load).toHaveBeenLastCalledWith(expect.anything(), { ownerId: 'owner' });
+  });
   it('renders snapshot results, named images, highlights and collapsed explanations', async () => {
     mount();
     await screen.findByRole('region', { name: '寻访运气' });

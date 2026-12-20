@@ -15,12 +15,14 @@ async function localSnapshots() {
   return file ? JSON.parse(await readFile(file, 'utf8')) : null;
 }
 
-export async function readScheduledStatistic(db, scope, { pools = null } = {}) {
+export async function readScheduledStatistic(db, scope, { pools = null, luckOnly = false } = {}) {
   const local = scope.startsWith('owner:') ? null : await localSnapshots();
   let snapshot;
   if (local) snapshot = local.snapshots[scope];
   else {
-    const { data, error } = await db.rpc('read_statistics_snapshot', { p_scope: scope });
+    const { data, error } = luckOnly && scope.startsWith('owner:')
+      ? await db.rpc('read_personal_luck_snapshot', { p_owner: scope.slice(6) })
+      : await db.rpc('read_statistics_snapshot', { p_scope: scope });
     if (error) throw error;
     snapshot = data;
   }
@@ -46,7 +48,7 @@ export async function handlePersonalStatistics(req, res) {
   if (!auth.ok) return res.status(auth.status || 401).json({ success: false, error: '请先登录' });
   if (!db) return res.status(503).json({ success: false, error: '统计服务暂不可用' });
   try {
-    const { payload, meta } = await readScheduledStatistic(db, `owner:${auth.user.id}`);
+    const { payload, meta } = await readScheduledStatistic(db, `owner:${auth.user.id}`, { luckOnly: req.query?.view === 'luck' });
     return res.status(payload ? 200 : 202).json({ success: true, data: payload, meta: { ...meta, ownerId: auth.user.id } });
   } catch {
     return res.status(503).json({ success: false, error: '个人统计尚未准备完成' });

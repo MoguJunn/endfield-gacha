@@ -5,8 +5,8 @@
 --   1. 此文件由 scripts/generate-supabase-baseline.mjs 自动生成
 --   2. 合并主站前向迁移，在主站 190 号迁移前加载锁文件固定的 open-lottery 建表迁移
 --   3. 不包含 supabase/manual/ 下的 destructive / rollback / data-backfill 脚本
---   4. 生成时间: 2026-12-20T16:46:50.036Z
---   5. 覆盖范围: archive/001_init_tables.sql -> active/2026122007_statistics_recovery.sql
+--   4. 生成时间: 2026-12-20T17:39:37.731Z
+--   5. 覆盖范围: archive/001_init_tables.sql -> active/2026122008_personal_luck_projection.sql
 -- ============================================
 
 -- >>> BEGIN MIGRATION: archive/001_init_tables.sql
@@ -44138,4 +44138,23 @@ GRANT EXECUTE ON FUNCTION public.statistics_worker_health(),public.note_statisti
 NOTIFY pgrst,'reload schema';
 COMMIT;
 -- <<< END MIGRATION: active/2026122007_statistics_recovery.sql
+
+-- >>> BEGIN MIGRATION: active/2026122008_personal_luck_projection.sql
+BEGIN;
+-- The full owner snapshot is still the source of truth. Keep its revision and
+-- timing metadata while returning only what the collapsed overview consumes.
+CREATE FUNCTION public.read_personal_luck_snapshot(p_owner uuid) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public AS $$
+  SELECT jsonb_build_object('payload',jsonb_build_object('accounts',s.payload->'accounts','luck',s.payload->'luck'),
+    'schema_version',s.schema_version,'computed_at',s.computed_at,
+    'next_refresh_at',greatest(j.next_refresh_at,j.retry_at),
+    'refresh_minutes',j.refresh_minutes,'pending_changes',j.revision<>j.published_revision)
+  FROM public.statistics_snapshots s JOIN public.statistics_jobs j USING(scope_key)
+  WHERE s.scope_key='owner:'||p_owner::text;
+$$;
+REVOKE ALL ON FUNCTION public.read_personal_luck_snapshot(uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.read_personal_luck_snapshot(uuid) TO service_role;
+NOTIFY pgrst,'reload schema';
+COMMIT;
+-- <<< END MIGRATION: active/2026122008_personal_luck_projection.sql
 

@@ -27,7 +27,7 @@ function PersonalLuckSession({ ownerId, renderStatistics }) {
   useEffect(() => {
     if (!ownerId) return;
     const controller = new AbortController();
-    loadPersonalStatistics(controller.signal, { ownerId, checkVersion: refresh > 0, forceRefresh: refresh > 0 }).then(result => {
+    loadPersonalStatistics(controller.signal, { ownerId, checkVersion: refresh > 0, forceRefresh: refresh > 0, luckOnly: true }).then(result => {
       if (controller.signal.aborted) return;
       if (result.meta?.ownerId !== ownerId || result.meta?.truncated) throw new Error('Incomplete account statistics');
       setResponse(previous => previous === result ? previous : result); setError(false);
@@ -69,7 +69,25 @@ function PersonalLuckSession({ ownerId, renderStatistics }) {
       {snapshot?.luck?.fetchedAt && <p className="text-[10px] text-zinc-500">{tt('更新于', 'Updated')} {new Date(snapshot.luck.fetchedAt).toLocaleString(locale)}
         {response?.meta?.stale ? ` · ${tt('正在等待后台更新', 'Awaiting background update')}` : ''}</p>}
       {snapshot && renderStatistics && <details onToggle={event => setStatisticsOpen(event.currentTarget.open)} className="border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900"><summary className="cursor-pointer text-sm font-bold text-slate-800 dark:text-zinc-100">{tt('更多统计与图鉴', 'More statistics and collection')}</summary>
-        {statisticsOpen && <div className="mt-6">{renderStatistics(snapshot)}</div>}</details>}
+        {statisticsOpen && <ExpandedStatistics key={`${statisticsVersion}:${refresh}`} ownerId={ownerId}
+          renderStatistics={renderStatistics} tt={tt} />}</details>}
     </>}
   </div>;
+}
+
+function ExpandedStatistics({ ownerId, renderStatistics, tt }) {
+  const [snapshot, setSnapshot] = useState(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    loadPersonalStatistics(controller.signal, { ownerId }).then(({ data, meta }) => {
+      if (controller.signal.aborted) return;
+      if (!data || meta?.ownerId !== ownerId || meta?.truncated) throw new Error('Incomplete account statistics');
+      setSnapshot(data);
+    }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, [ownerId]);
+  if (failed) return <p role="alert">{tt('统计读取失败，请收起后再展开重试。', 'Close and reopen this section to retry loading statistics.')}</p>;
+  if (!snapshot) return <p role="status">{tt('正在读取统计与图鉴…', 'Loading statistics and collection…')}</p>;
+  return <div className="mt-6">{renderStatistics(snapshot)}</div>;
 }

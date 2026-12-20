@@ -16,14 +16,15 @@ export async function loadPublicStatistics(type, signal, scope = null, { forceRe
     label: 'public statistics', usePublicApiInDev: true, memoryTtlMs: import.meta.env.DEV ? 0 : undefined });
 }
 
-export async function loadPersonalStatistics(signal, { ownerId = '', checkVersion = false, forceRefresh = false } = {}) {
+export async function loadPersonalStatistics(signal, { ownerId = '', checkVersion = false, forceRefresh = false, luckOnly = false } = {}) {
   if (import.meta.env.DEV && isContributorDemoModeEnabled()) {
     if (!isContributorDemoSessionActive()) throw new Error('Sandbox login required');
     const { getContributorDemoPersonalStatistics } = await import('../dev/contributorDemoStatistics.js');
     return getContributorDemoPersonalStatistics();
   }
   const versions = ownerId ? await checkSnapshotVersions(ownerId, { force: checkVersion || forceRefresh }) : null;
-  return waitForPersonalSnapshot(readPersonalSnapshot({ ownerId, key: 'statistics', version: versions?.personal?.statistics, forceRefresh, fetcher: async () => {
+  const key = luckOnly ? 'statistics-luck' : 'statistics';
+  return waitForPersonalSnapshot(readPersonalSnapshot({ ownerId, key, version: versions?.personal?.statistics, forceRefresh, fetcher: async () => {
     const { headers } = await getSameOriginAuthHeaders({ Accept: 'application/json' }, { syncSiteSession: false, useSiteSessionCache: true, allowSiteSessionToken: false });
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(new DOMException('Personal statistics timed out', 'TimeoutError')), 25000);
@@ -34,7 +35,8 @@ export async function loadPersonalStatistics(signal, { ownerId = '', checkVersio
     }
     let response, result;
     try {
-      response = await fetch('/api/stats?type=personal_statistics', { signal: controller.signal, headers, credentials: 'same-origin', ...(forceRefresh ? { cache: 'no-store' } : {}) });
+      const url = `/api/stats?type=personal_statistics${luckOnly ? '&view=luck' : ''}`;
+      response = await fetch(url, { signal: controller.signal, headers, credentials: 'same-origin', ...(forceRefresh ? { cache: 'no-store' } : {}) });
       result = await response.json();
     } finally { clearTimeout(timeout); signal?.removeEventListener('abort', abort); }
     if (!response.ok || result.success === false) throw new Error('Personal statistics unavailable');

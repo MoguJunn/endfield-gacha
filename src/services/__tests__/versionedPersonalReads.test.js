@@ -23,6 +23,18 @@ it('checks personal statistics revisions without downloading the same snapshot a
   expect(fetch).toHaveBeenCalledTimes(2);
 });
 
+it('keeps the small luck response separate from the complete collection at the same revision', async () => {
+  const { loadPersonalStatistics } = await import('../scheduledStatisticsService.js');
+  const options = { ownerId: 'owner', luckOnly: true };
+  const overview = await loadPersonalStatistics(undefined, options);
+  const full = await loadPersonalStatistics(undefined, { ownerId: 'owner' });
+  expect(overview).not.toBe(full);
+  expect(await loadPersonalStatistics(undefined, options)).toBe(overview);
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    '/api/stats?type=personal_statistics&view=luck', '/api/stats?type=personal_statistics',
+  ]);
+});
+
 it('reuses card analysis by revision and selected account/view instead of elapsed time', async () => {
   const { loadAccountGachaAnalysis } = await import('../accountGachaDataService.js');
   const options = { ownerId: 'owner', checkVersion: true, accountKey: 'uid::server:1', viewKey: 'p' };
