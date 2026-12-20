@@ -920,7 +920,11 @@ export default function GachaModals({
             </div>
             <div className="app-modal-body p-4 sm:p-5 space-y-5">
               {importProgress && <p role="status" className="border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900 dark:border-blue-900 dark:bg-blue-950 dark:text-blue-100">
-                {locale === 'en-US'
+                {importProgress.background ? (importProgress.phase === 'failed'
+                  ? (locale === 'en-US' ? 'Upload not confirmed. Check the task status or retry this preview.' : '上传尚未确认。可查看任务状态，或再次确认这份预览。')
+                  : (locale === 'en-US' ? `Uploading ${importProgress.completed}/${importProgress.total} parts. Keep this page open until accepted.`
+                    : `正在上传文件，已接收 ${importProgress.completed}/${importProgress.total} 个分片。请在服务器确认接收后再关闭页面。`))
+                  : locale === 'en-US'
                   ? ({ checking: 'Checking saved records…', saving: `Server confirmed ${importProgress.completed}/${importProgress.total} records. Keep this page open.`, refreshing: 'Records saved. Updating overview…', failed: `Import incomplete: ${importProgress.completed}/${importProgress.total} records confirmed. Retry to continue.` })[importProgress.phase]
                   : ({ checking: '正在核对服务器已有记录…', saving: `服务器已确认 ${importProgress.completed}/${importProgress.total} 条记录，请保持页面打开。`, refreshing: '明细已保存，正在更新总览…', failed: `导入尚未完成：已确认 ${importProgress.completed}/${importProgress.total} 条，点击确认导入可继续。` })[importProgress.phase]}
               </p>}

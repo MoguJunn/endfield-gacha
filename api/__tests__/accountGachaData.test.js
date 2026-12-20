@@ -1974,6 +1974,34 @@ describe('/api/account-gacha-data', () => {
     expect(adminClient.__state.updateCalls).toEqual([]);
   });
 
+  it('reports a database timeout during file staging without disclosing the stored payload', async () => {
+    const rpc = vi.fn().mockResolvedValue({ error: { code: '57014', message: 'private fixture' } });
+    mocks.getSupabaseAdminClient.mockReturnValue({ rpc });
+    const req = createRequest({ method: 'POST', body: {
+      action: 'stage', expectedOwnerId: 'user-1', uploadId: '00000000-0000-4000-8000-000000000001',
+      part: 0, count: 1, payload: 'private fixture', total: 10, supplements: 0,
+    } });
+    req.url = '/api/account-gacha-data?mode=file-import';
+    const res = createJsonResponseRecorder();
+    await accountGachaDataHandler(req, res);
+    expect(res.statusCode).toBe(503);
+    expect(res.body.code).toBe('account_gacha_timeout');
+    expect(JSON.stringify(res.body)).not.toContain('private fixture');
+  });
+
+  it.each(['all', 'pool', 'poolHistory'])('prevents clearing %s while the owner has a queued file', async action => {
+    const query = { select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), in: vi.fn().mockReturnThis(),
+      limit: vi.fn().mockResolvedValue({ data: [{ state: 'queued' }] }) };
+    const from = vi.fn(() => query);
+    mocks.getSupabaseAdminClient.mockReturnValue({ from });
+    const res = createJsonResponseRecorder();
+    await accountGachaDataHandler(createRequest({ method: 'DELETE', body: { action, poolId: 'p' } }), res);
+    expect(res.statusCode).toBe(409);
+    expect(res.body.code).toBe('import_in_progress');
+    expect(query.eq).toHaveBeenCalledWith('user_id', 'user-1');
+    expect(from).not.toHaveBeenCalledWith('history');
+  });
+
   it('deletes only authenticated user records by record id', async () => {
     const adminClient = createAdminClient();
     mocks.getSupabaseAdminClient.mockReturnValue(adminClient);

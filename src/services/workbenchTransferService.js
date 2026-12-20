@@ -31,7 +31,7 @@ export async function loadWorkbenchEntriesForExport(accounts = []) {
 
 // Re-import uses the same private, server-validated save path as the workbench.
 // Keep existing identities; conflicting revisions need explicit review, never overwrite.
-export async function importWorkbenchEntries(entries = [], requestOptions) {
+export async function importWorkbenchEntries(entries = [], requestOptions, services = { listWorkbenchEntries, commitWorkbenchEntries }) {
   const groups = new Map();
   for (const raw of entries) {
     const entry = serializeWorkbenchEntry(raw);
@@ -45,7 +45,7 @@ export async function importWorkbenchEntries(entries = [], requestOptions) {
   let skipped = 0;
   for (const group of groups.values()) {
     // eslint-disable-next-line no-await-in-loop -- check and save each isolated scope sequentially
-    const existing = await listWorkbenchEntries(group.scope, requestOptions);
+    const existing = await services.listWorkbenchEntries(group.scope, requestOptions);
     const pending = group.entries.filter(entry => {
       const prior = existing.find(row => (row.draftId ?? row.draft_id) === entry.draftId && (row.entryId ?? row.entry_id) === entry.entryId);
       if (!prior) return true;
@@ -56,13 +56,13 @@ export async function importWorkbenchEntries(entries = [], requestOptions) {
     for (let index = 0; index < pending.length; index += 100) {
       const payload = { scope: group.scope, draftId: group.draftId, entries: pending.slice(index, index + 100) };
       // eslint-disable-next-line no-await-in-loop -- preserve bounded batches and deterministic retry identities
-      const result = await commitWorkbenchEntries({ ...payload, commitId: await importCommitId(payload) }, requestOptions);
+      const result = await services.commitWorkbenchEntries({ ...payload, commitId: await importCommitId(payload) }, requestOptions);
       if (result?.saved !== payload.entries.length) throw new Error('补录保存结果不完整，请保留文件并重试');
       saved += result.saved;
     }
     if (pending.length) {
       // eslint-disable-next-line no-await-in-loop -- an old idempotent commit may refer to subsequently deleted entries
-      const current = await listWorkbenchEntries(group.scope, requestOptions);
+      const current = await services.listWorkbenchEntries(group.scope, requestOptions);
       if (pending.some(entry => !current.some(row => (row.draftId ?? row.draft_id) === entry.draftId && (row.entryId ?? row.entry_id) === entry.entryId))) {
         throw new Error('补录条目已删除或保存后发生变化，请在数据工作台核对');
       }

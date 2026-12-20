@@ -1816,7 +1816,8 @@ async function main() {
     );
 
     if (auditRepairOnly) {
-      const testSql = await readFile(path.join(projectRoot, 'supabase', 'tests', 'four-round-audit-repairs.sql'), 'utf8');
+      const testSql = (await Promise.all(['four-round-audit-repairs.sql', 'file-import-jobs.sql'].map(name =>
+        readFile(path.join(projectRoot, 'supabase', 'tests', name), 'utf8')))).join('\n');
       const populatedUpgrade = upgrade ? `
         INSERT INTO auth.users(id,email) VALUES ('00000000-0000-0000-0000-000000000211','upgrade@example.test');
         INSERT INTO public.pools(user_id,pool_id,name,type) VALUES ('00000000-0000-0000-0000-000000000211','upgrade_pool','Legacy catalog','limited');

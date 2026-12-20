@@ -1,4 +1,5 @@
 import { getSupabaseAdminClient } from '../../_lib/authAdmin.js';
+import { handleFileImportJobs } from '../../_lib/fileImportJobs.js';
 import { rejectDisallowedBrowserOrigin } from '../../_lib/http.js';
 import { resolveAuthenticatedRequestUser } from '../../_lib/siteAuth.js';
 import { resolveAliasValue, resolveCharacterAliasMap, resolvePoolAliasMap } from '../../../shared/idAliasService.js';
@@ -1935,6 +1936,10 @@ export default async function accountGachaDataHandler(req, res) {
     const useAdminFeatures = Boolean(adminClient);
     const url = getRequestUrl(req);
     const mode = url.searchParams.get('mode');
+    if (mode === 'file-import') {
+      return await handleFileImportJobs({ db: adminClient, userId: authResult.user.id, method: req.method,
+        body: req.method === 'POST' ? parseRequestBody(req) : null, url, res });
+    }
     if (mode === 'akegf-export') {
       if (req.method !== 'GET') {
         res.setHeader('Allow', 'GET');
@@ -1973,6 +1978,16 @@ export default async function accountGachaDataHandler(req, res) {
     }
 
     if (req.method === 'DELETE') {
+      // An already queued file could otherwise repopulate a just-cleared account,
+      // even if no history existed yet to invalidate the upload receipt.
+      if (adminClient && ['all', 'poolHistory', 'pool'].includes(String(parseRequestBody(req).action || '').trim())) {
+        const { data: active, error } = await adminClient.from('file_import_jobs')
+          .select('state').eq('user_id', authResult.user.id).in('state', ['uploading', 'queued', 'running', 'retry']).limit(1);
+        if (error) throw error;
+        if (active?.length) {
+          return sendError(res, 409, '文件导入尚未结束，请先在工作台检查进度，再清空记录。', 'import_in_progress');
+        }
+      }
       clearTransientPersonalAnalysisCache(authResult.user.id);
       await handleDeleteAccountGachaData(req, res, dbClient, authResult.user.id);
       return;
@@ -2123,6 +2138,9 @@ export default async function accountGachaDataHandler(req, res) {
     if (error instanceof AccountGachaDataRequestError) {
       sendError(res, error.status, error.message, error.code);
       return;
+    }
+    if (req.method === 'POST' && error?.code === '57014') {
+      return sendError(res, 503, '数据库处理超时，请保留预览，稍后重试。', 'account_gacha_timeout');
     }
     const errorCode =
       req.method === 'GET'

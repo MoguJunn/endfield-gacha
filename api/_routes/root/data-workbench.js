@@ -105,6 +105,34 @@ async function handleWorkspacePost(db, userId, action, body, res) {
   });
 }
 
+// Internal adapter for confirmed file jobs. Only the validated supplemental
+// operations are shared. A file cannot dispatch revision or mutation requests.
+export function fileSupplementServices(db, userId, checkLease) {
+  async function context(scope) {
+    const result = await loadWorkbenchContext(db, userId, requireScope(scope));
+    return { ...result, entries: result.entries.filter(row => !row.deleted_at).map(toWorkbenchEntry) };
+  }
+  async function submit(payload, action) {
+    await checkLease();
+    const body = { ...payload, mode: payload.mode === 'pool-workspace' ? 'pool-workspace' : undefined, action };
+    const response = {
+      status(status) {
+        return { json(data) {
+          if (status !== 200 || !data.success) throw new WorkbenchError(data.code, data.error, status);
+          return data;
+        } };
+      },
+    };
+    return handlePost(db, userId, new URL('http://localhost/'), body, response);
+  }
+  return {
+    loadWorkbenchContext: context,
+    listWorkbenchEntries: async scope => (await context(scope)).entries,
+    validateWorkbenchWorkspace: payload => submit(payload, 'validate'),
+    commitWorkbenchEntries: async payload => (await submit(payload, 'commit')).result,
+  };
+}
+
 async function handlePost(db, userId, url, body, res) {
   if (body.mode === 'revisions') {
     return res.status(200).json({ success: true, ...await handleAccountRevisionAction(db, userId, body) });

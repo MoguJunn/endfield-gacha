@@ -1,5 +1,6 @@
 import { getSameOriginAuthHeaders } from './authFetchService.js';
 import { fetchJsonWithTimeout } from './supabaseRequest.js';
+import { retryFileRequest } from './fileImportJobs.js';
 import { unpackInheritanceProjection } from '../../shared/simulator/historyCodec.js';
 import { PERSONAL_ANALYSIS_SCHEMA_VERSION } from '../../shared/personalAnalysisVersion.js';
 import { createContributorDemoReadonlyError, isContributorDemoSessionActive } from '../dev/contributorDemoMode.js';
@@ -532,8 +533,8 @@ export async function saveAccountGachaData({ pools = [], history = [], expectedO
   const headers = await buildAccountGachaHeaders();
   signal?.throwIfAborted();
   headers['Content-Type'] = 'application/json';
-
-  const { response, data } = await fetchJsonWithTimeout(
+  const send = async () => {
+    const { response, data } = await fetchJsonWithTimeout(
     '/api/account-gacha-data',
     {
       method: 'POST',
@@ -544,13 +545,15 @@ export async function saveAccountGachaData({ pools = [], history = [], expectedO
     },
     {
       label: 'account-gacha-data-save',
-      retries: 1,
+      retries: fileImport ? 0 : 1,
     }
-  );
-
-  if (!response.ok || data?.success === false) {
-    createAccountGachaDataError(data, response, '账号抽卡数据保存失败', 'account_gacha_data_save_failed');
-  }
+    );
+    if (!response.ok || data?.success === false) {
+      createAccountGachaDataError(data, response, '账号抽卡数据保存失败', 'account_gacha_data_save_failed');
+    }
+    return data;
+  };
+  const data = fileImport && uploadId && Number.isInteger(batchNo) ? await retryFileRequest(send, signal) : await send();
 
   return {
     saved: data?.saved || { pools: 0, history: 0 },

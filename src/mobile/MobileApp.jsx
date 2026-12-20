@@ -1,5 +1,6 @@
 import React, { useCallback } from 'react';
 import MobileLayout from './layouts/MobileLayout';
+import FileImportStatus from '../features/import/components/FileImportStatus.jsx';
 import ErrorBoundary from '../components/ErrorBoundary';
 import AppStartupGate from '../components/app/AppStartupGate.jsx';
 import { Toast } from '../components/ui';
@@ -55,6 +56,7 @@ function MobileApplicationShell() {
         onRetryPersonalData={retryPersonalData}
       />
       <Toast toasts={toasts} onRemove={removeToast} />
+      <FileImportStatus user={user} refreshPersonalData={refreshPersonalData} />
     </>
   );
 }

@@ -6,6 +6,8 @@ import {
   usePersonalAnalysisStore,
 } from '../../stores';
 import { supabase } from '../../supabaseClient';
+import { enqueueFileImport, fileJobsEnabled } from '../../services/fileImportJobs.js';
+import { FILE_IMPORT_BATCH_SIZE, orderFileHistory } from '../../../shared/fileImportJob.js';
 import { exportSignedAkegfHistory, loadAllAccountGachaHistoryForAccounts } from '../../services/accountGachaDataService.js';
 import { applyCloudDataToStores } from '../../utils/cloudDataSync.js';
 import {
@@ -629,10 +631,6 @@ export function useDataExportImport({
     });
 
     const cloudImport = willSyncToCloud && user;
-    const weakIdentityRank = row => {
-      const sequence = String(row.seqId ?? row.seq_id ?? '');
-      return !sequence || /^(endgacha:|xlsx:)/.test(sequence) ? (row.importFreeStatusKnown === false ? 2 : 1) : 0;
-    };
     let localMerge = null;
     if (!cloudImport) {
       const { mergeImportedHistory } = await import('../../utils/importHistoryMerge.js');
@@ -640,7 +638,7 @@ export function useDataExportImport({
       localMerge = mergeImportedHistory(importedData.history, history, newPools);
     }
     const addedHistory = cloudImport
-      ? [...importedData.history].sort((left, right) => weakIdentityRank(left) - weakIdentityRank(right))
+      ? orderFileHistory(importedData.history)
       : localMerge.added;
     const newHistory = localMerge?.history ?? importedData.history;
 
@@ -696,6 +694,29 @@ export function useDataExportImport({
 
     if (willSyncToCloud && user) {
       setSyncing(true);
+      const background = pendingImport.progress?.background ?? (fileJobsEnabled() && !pendingImport.progress);
+      if (background && (addedHistory.length || supplementCount)) {
+        const progress = (phase, completed, total) => setPendingImportState(current => (
+          isCurrentOwner() && current?.uploadId === pendingImport.uploadId && current.ownerId === ownerId
+            ? { ...current, accountOverride, progress: { phase, completed, total, background: true } } : current
+        ));
+        try {
+          await enqueueFileImport(importedData, {
+            ownerId, uploadId: pendingImport.uploadId, signal: operation.signal,
+            onProgress: (completed, total) => progress('uploading', completed, total),
+          });
+          if (!isCurrentOwner()) return;
+          importedAccounts.forEach(account => saveGameAccountMetadata(account));
+          setPendingImport(null);
+          showToast(locale === 'en-US' ? 'Upload received. You can close this page and check progress later.'
+            : '文件已接收，后台将继续导入。现在可以关闭页面。', 'info');
+        } catch (error) {
+          if (!isCurrentOwner()) return;
+          progress('failed', 0, addedHistory.length);
+          showToast(error.message || '文件上传尚未确认，请保留预览重试。', 'warning');
+        }
+        return;
+      }
       updateProgress('saving', 0, addedHistory.length);
       try {
         for (const pool of addedPools) {
@@ -704,7 +725,7 @@ export function useDataExportImport({
           const saved = await savePoolToCloud(pool);
           if (!saved) throw new Error(`卡池“${pool.name}”保存失败，请重试`);
         }
-        const batchSize = 100;
+        const batchSize = FILE_IMPORT_BATCH_SIZE;
         for (let i = 0; i < addedHistory.length; i += batchSize) {
           if (!isCurrentOwner()) return;
           const batch = addedHistory.slice(i, i + batchSize);

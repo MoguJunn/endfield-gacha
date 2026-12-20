@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom';
 import Footer from './components/layout/Footer';
 import { LoadingBar, NotificationCenter } from './components/ui';
+import FileImportStatus from './features/import/components/FileImportStatus.jsx';
 import { useToast, useConfirm, useCloudSync, useNotificationBadges, useAppInitialization, useAuthenticatedSessionSync, usePoolOperations, useHistoryOperations, usePersonalGameAccounts, useDataExportImport, usePoolRealtimeSubscription, useUserRole, useScrollToHighlight, useDurableNotifications } from './hooks';
 import { useAuthStore, useAppStore, usePoolStore, useUIStore } from './stores';
 import { getDesktopPathForTab, getDesktopTabFromPath, normalizeAppTab } from './constants/appRoutes';
@@ -553,6 +554,7 @@ export default function GachaAnalyzer() {
         </React.Suspense>
       )}
 
+      <FileImportStatus user={user} refreshPersonalData={refreshPersonalData} />
       {latestHome ? <React.Suspense fallback={null}><DesktopMessageCenter
         request={messageRequest || queryMessageRequest}
         onOpen={openDesktopMessages}
