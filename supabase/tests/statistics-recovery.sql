@@ -4,7 +4,7 @@ SET LOCAL request.jwt.claim.role = 'service_role';
 DO $$
 DECLARE
   actor uuid:=gen_random_uuid(); peer uuid:=gen_random_uuid(); before_revision bigint;
-  result jsonb; manifest jsonb; blocks jsonb; sample_ids bigint[]; expected jsonb; fn text;
+  result jsonb; manifest jsonb; blocks jsonb; sample_ids bigint[]; expected jsonb; fn text; pending_at timestamptz;
   lease uuid:=gen_random_uuid(); replacement uuid:=gen_random_uuid(); job jsonb;
 BEGIN
   IF has_function_privilege('anon','public.prepare_statistics_inputs(integer)','EXECUTE')
@@ -27,6 +27,16 @@ BEGIN
   result:=public.update_history_server_label_atomic(actor,'g','1','cn','1','cn',false);
   IF result->>'unchanged'<>'69' OR result->>'updated'<>'0' OR before_revision IS DISTINCT FROM
     (SELECT revision FROM public.statistics_jobs WHERE scope_key='global_summary') THEN RAISE EXCEPTION 'unchanged label invalidated data'; END IF;
+  UPDATE public.statistics_jobs SET revision=published_revision,pending_since=NULL WHERE scope_key='global_summary';
+  UPDATE public.statistics_jobs SET revision=revision+1 WHERE scope_key='global_summary';
+  SELECT pending_since INTO pending_at FROM public.statistics_jobs WHERE scope_key='global_summary';
+  IF pending_at IS NULL THEN RAISE EXCEPTION 'missing pending timestamp'; END IF;
+  UPDATE public.statistics_jobs SET revision=revision+1 WHERE scope_key='global_summary';
+  IF (SELECT pending_since FROM public.statistics_jobs WHERE scope_key='global_summary') IS DISTINCT FROM pending_at
+    THEN RAISE EXCEPTION 'pending timestamp reset'; END IF;
+  UPDATE public.statistics_jobs SET published_revision=revision WHERE scope_key='global_summary';
+  IF (SELECT pending_since FROM public.statistics_jobs WHERE scope_key='global_summary') IS NOT NULL
+    THEN RAISE EXCEPTION 'pending timestamp not cleared'; END IF;
   PERFORM public.prepare_statistics_inputs(1);
   IF NOT EXISTS(SELECT FROM statistics_internal.pending) THEN RAISE EXCEPTION 'missing checkpoint'; END IF;
   WHILE (public.prepare_statistics_inputs(48)->>'owners')::int>0 LOOP END LOOP;
