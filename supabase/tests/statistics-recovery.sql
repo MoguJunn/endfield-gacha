@@ -69,12 +69,16 @@ BEGIN
   UPDATE public.statistics_jobs SET retry_at=NULL,revision=revision+1,next_refresh_at=now() WHERE scope_key IN ('pool:stats_current','pool:stats_before');
   job:=public.claim_statistics_job(lease);
   IF job->>'dependency' IS DISTINCT FROM 'characters' THEN RAISE EXCEPTION 'character dependency missing'; END IF;
+  IF NOT EXISTS (SELECT FROM public.statistics_jobs WHERE scope_key=job->>'scopeKey'
+    AND lease_id=lease AND lease_until=now()+interval '15 minutes') THEN RAISE EXCEPTION 'wrong character lease'; END IF;
   PERFORM public.note_statistics_read('characters',false,job->>'scopeKey',lease);
   PERFORM public.fail_statistics_job(job->>'scopeKey',lease);
   IF public.claim_statistics_job(replacement) IS NOT NULL THEN RAISE EXCEPTION 'repeated shared read'; END IF;
   UPDATE public.statistics_jobs SET retry_at=NULL,next_refresh_at=now(),revision=revision+1 WHERE scope_key='pool:stats_w';
   job:=public.claim_statistics_job(lease);
   IF job->>'dependency' IS DISTINCT FROM 'weapon' THEN RAISE EXCEPTION 'weapon starvation'; END IF;
+  IF NOT EXISTS (SELECT FROM public.statistics_jobs WHERE scope_key='pool:stats_w'
+    AND lease_id=lease AND lease_until=now()+interval '5 minutes') THEN RAISE EXCEPTION 'wrong weapon lease'; END IF;
   PERFORM public.defer_statistics_job(job->>'scopeKey',lease);
   IF EXISTS(SELECT FROM public.statistics_jobs WHERE scope_key='pool:stats_w' AND failure_count<>0) THEN RAISE EXCEPTION 'penalized yield'; END IF;
   UPDATE public.statistics_jobs SET retry_at=NULL WHERE scope_key='pool:stats_w';

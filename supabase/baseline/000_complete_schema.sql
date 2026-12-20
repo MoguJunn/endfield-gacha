@@ -5,8 +5,8 @@
 --   1. 此文件由 scripts/generate-supabase-baseline.mjs 自动生成
 --   2. 合并主站前向迁移，在主站 190 号迁移前加载锁文件固定的 open-lottery 建表迁移
 --   3. 不包含 supabase/manual/ 下的 destructive / rollback / data-backfill 脚本
---   4. 生成时间: 2026-12-20T18:33:46.628Z
---   5. 覆盖范围: archive/001_init_tables.sql -> active/2026122010_statistics_character_lease.sql
+--   4. 生成时间: 2026-12-20T19:15:52.572Z
+--   5. 覆盖范围: archive/001_init_tables.sql -> active/2026122011_statistics_character_lease_window.sql
 -- ============================================
 
 -- >>> BEGIN MIGRATION: archive/001_init_tables.sql
@@ -44222,4 +44222,24 @@ END $migration$;
 NOTIFY pgrst,'reload schema';
 COMMIT;
 -- <<< END MIGRATION: active/2026122010_statistics_character_lease.sql
+
+-- >>> BEGIN MIGRATION: active/2026122011_statistics_character_lease_window.sql
+BEGIN;
+SET LOCAL lock_timeout='3s';
+
+DO $migration$
+DECLARE definition text;
+BEGIN
+  definition:=pg_get_functiondef('public.claim_statistics_job(uuid)'::regprocedure);
+  definition:=replace(definition,
+    'dependency_name=''characters'' THEN interval ''8 minutes''',
+    'dependency_name=''characters'' THEN interval ''15 minutes''');
+  IF strpos(definition,'dependency_name=''characters'' THEN interval ''15 minutes''')=0 THEN
+    RAISE EXCEPTION 'Review character statistics lease window';
+  END IF;
+  EXECUTE definition;
+END $migration$;
+NOTIFY pgrst,'reload schema';
+COMMIT;
+-- <<< END MIGRATION: active/2026122011_statistics_character_lease_window.sql
 
