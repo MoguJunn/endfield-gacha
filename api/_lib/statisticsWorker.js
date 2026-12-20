@@ -78,7 +78,11 @@ export async function runStatisticsWorker(db, { maxJobs = 8, timeBudgetMs = 2400
       const params = { p_scope: job.scopeKey, p_revision: job.revision, p_lease: lease, p_schema: snapshotVersion };
       let published;
       if (job.scopeKey.startsWith('pool:') || job.scopeKey.startsWith('owner:') || job.scopeKey.startsWith('group:')) {
-        const signal = AbortSignal.timeout(180000);
+        // Character scopes can share a complete multi-period context. Their
+        // first legacy preparation can exceed three minutes on the shared
+        // host. The prepared account contributions are then reused by later
+        // scopes. Weapon and personal jobs keep the normal three-minute limit.
+        const signal = AbortSignal.timeout(job.dependency === 'characters' ? 420000 : 180000);
         const payload = job.scopeKey.startsWith('pool:')
           ? await (aggregate ? aggregate(db, job.scopeKey.slice(5), { signal }) : computePublicScope(job, signal, lease))
           : job.scopeKey.startsWith('group:') ? await (groupAggregate ? groupAggregate(db, job.scopeKey.slice(6), { signal }) : computePublicScope(job, signal, lease))

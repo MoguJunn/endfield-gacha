@@ -1,6 +1,6 @@
 import { buildStoredPoolObservations, storedAccountKey } from '../../src/utils/storedPoolObservations.js';
 import { buildGroupPoolObservations } from '../../src/utils/groupPoolObservations.js';
-import { buildScopedLegacyStatistics } from '../../src/utils/scopedLegacyStatistics.js';
+import { buildScopedLegacyStatistics, prepareScopedLegacyStatistics } from '../../src/utils/scopedLegacyStatistics.js';
 import { resolvePoolCapabilities } from '../../src/utils/poolCapabilities.js';
 import { getStatisticsGroup, getStatisticsGroupPools, normalizeStatisticsPool, statisticsMemberSignature } from '../../shared/statisticsScopes.js';
 import { prepareStatisticsContinuity } from '../../src/utils/statisticsContinuity.js';
@@ -8,6 +8,7 @@ import { readStatisticsHistoryGaps } from './statisticsHistoryGaps.js';
 import { prepareBlockContinuity, readStatisticsBlocks } from './statisticsInputs.js';
 
 const PREPARED_CONTINUITY = Symbol('prepared-statistics-continuity');
+const contributions = new WeakMap();
 
 function scopeMembers(pools, scope) {
   return scope.startsWith('group:') ? getStatisticsGroupPools(pools, scope.slice(6))
@@ -90,11 +91,23 @@ export async function readStatisticsScopeAggregate(db, scope, { signal, onProgre
     if (!groupKey && !members.length) throw new Error('Unknown statistics pool');
     const ids = new Set(members.map((pool) => pool.id));
     const scopedRows = dataset.history.filter((row) => ids.has(row.pool_id));
-    const accounts = new Set(scopedRows.map(storedAccountKey).filter(Boolean));
+    const accounts = new Set();
+    for (const row of scopedRows) {
+      const key = storedAccountKey(row);
+      if (key) accounts.add(key);
+    }
     const needsCharacters = members.some((pool) => resolvePoolCapabilities(pool).entityType === 'character');
     const contextIds = new Set(needsCharacters ? dataset.contextPools.filter((pool) => resolvePoolCapabilities(pool).entityType === 'character').map((pool) => pool.id) : ids);
     const history = dataset.history.filter((row) => ids.has(row.pool_id) || contextIds.has(row.pool_id) && accounts.has(storedAccountKey(row)));
-    return computeScopePayload({ ...dataset, members, groupKey, scopedRows, history });
+    // A complete group includes the entire character timeline for every
+    // contributing account. Per-pool legacy contributions are additive and
+    // selected by member ID. A new dataset/revision never inherits this cache.
+    let prepared = contributions.get(dataset);
+    if (!prepared && dataset.contributingPools && statisticsDatasetCoversScope(dataset, scope)) {
+      prepared = prepareScopedLegacyStatistics({ history, pools: dataset.contextPools, characters: dataset.directory });
+      contributions.set(dataset, prepared);
+    }
+    return computeScopePayload({ ...dataset, members, groupKey, scopedRows, history, prepared });
   }
   const { data: visible, error: poolError } = await db.rpc('get_app_visible_pools').abortSignal(signal);
   if (poolError || !Array.isArray(visible)) throw new Error('Public statistics catalog unavailable');
@@ -138,13 +151,14 @@ export async function readStatisticsScopeAggregate(db, scope, { signal, onProgre
   return computeScopePayload({ pools, contextPools, directory, members, groupKey, scopedRows, history: trustedHistory });
 }
 
-function computeScopePayload({ pools, contextPools, directory, members, groupKey, scopedRows, history }) {
+function computeScopePayload({ pools, contextPools, directory, members, groupKey, scopedRows, history, prepared }) {
   const memberIds = members.map((pool) => pool.id);
   // Keep invalid-identity records in observations so exclusion counters remain accurate.
   const observations = groupKey
     ? buildGroupPoolObservations({ history: scopedRows, pools, groupKey, directory })
     : buildStoredPoolObservations({ history: scopedRows, poolId: members[0].id, directory, entityType: resolvePoolCapabilities(members[0]).entityType });
-  const legacy = buildScopedLegacyStatistics({ history, pools: contextPools, characters: directory, memberPoolIds: memberIds });
+  const legacy = prepared ? prepared.build({ memberPoolIds: memberIds })
+    : buildScopedLegacyStatistics({ history, pools: contextPools, characters: directory, memberPoolIds: memberIds });
   return { schemaVersion: 'scope-statistics-v1', scopeKind: groupKey ? 'group' : 'pool',
     ...(groupKey ? { groupKey } : { poolId: members[0].id }), observations, legacy,
     memberIds, memberSignature: statisticsMemberSignature(members),
