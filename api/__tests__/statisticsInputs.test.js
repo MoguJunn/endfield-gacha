@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import { readStatisticsBlocks, prepareStatisticsInputs } from '../_lib/statisticsInputs.js';
+import { runStatisticsWorker } from '../_lib/statisticsWorker.js';
 import { handlePersonalStatistics } from '../_lib/scheduledStatistics.js';
 import { STATISTICS_SNAPSHOT_VERSION } from '../../shared/statisticsRefreshPolicy.js';
 
@@ -14,6 +15,26 @@ const options = () => ({ members: ['current'], context: ['previous'], signal: Ab
 const block = (id, first, size) => [id, Array.from({ length: size }, (_, i) => [first + i, ...Array(15).fill(null)])];
 
 describe('statistics recovery', () => {
+  it.each([[0, 200, 2, 'published'], [0, 0, 2, 'failed'], [413, 200, 1, 'failed']])(
+    'replays the same result only for a broken connection (%i then %i)', async (initial, next, attempts, status) => {
+      const publish = [];
+      const db = { rpc: vi.fn(async (name, args) => {
+        if (name === 'claim_statistics_job') return { data: { scopeKey: 'group:limited', revision: 42, dependency: 'characters' } };
+        if (name !== 'publish_statistics_snapshot') return { data: null };
+        const response = publish.length ? next : initial;
+        publish.push(args);
+        return response === 200 ? { status: 200, data: true } : { status: response, error: { message: 'sensitive' } };
+      }) };
+      const groupAggregate = vi.fn(async () => ({ observations: { total: 42 } }));
+      const onProgress = vi.fn();
+      const [result] = await runStatisticsWorker(db, { groupAggregate, onProgress, maxJobs: 1 });
+      expect(result.status).toBe(status);
+      expect(groupAggregate).toHaveBeenCalledTimes(1);
+      expect(publish).toHaveLength(attempts);
+      expect(publish.at(-1)).toBe(publish[0]);
+      if (status === 'failed') expect(result.httpStatus).toBe(attempts === 2 ? next : initial);
+      expect(JSON.stringify(onProgress.mock.calls)).not.toContain('sensitive');
+    });
   it('resumes at the first uncached block and replaces a changed owner block', async () => {
     const config = options();
     let broken = true;

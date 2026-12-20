@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setImmediate as nextTurn } from 'node:timers/promises';
 import { readStatisticsPreviewDataset, readStatisticsScopeAggregate, statisticsDatasetCoversScope } from './statisticsScopeAggregate.js';
 import { STATISTICS_SNAPSHOT_VERSION } from '../../shared/statisticsRefreshPolicy.js';
 import { buildPersonalStatisticsSnapshot } from './personalStatisticsSnapshot.js';
@@ -7,9 +8,25 @@ const DEFER_CHANGED_SCOPE = Symbol('defer-changed-statistics-scope');
 
 async function rpc(db, name, params, signal) {
   const query = db.rpc(name, params);
-  const { data, error } = await (signal ? query.abortSignal(signal) : query);
-  if (error) throw error;
+  const { data, error, status } = await (signal ? query.abortSignal(signal) : query);
+  if (error) throw Object.assign(error, { status: status ?? error.status });
   return data;
+}
+
+// Synchronous aggregation can outlive an idle HTTP connection. Let Node
+// process pending socket closures before posting the already computed result.
+// A lost reply is safe to replay once: the same lease can only publish once.
+async function publishSnapshot(db, params, onProgress) {
+  await nextTurn();
+  await nextTurn();
+  try {
+    return await rpc(db, 'publish_statistics_snapshot', params);
+  } catch (error) {
+    if (!(error?.status === 0 || ['ECONNRESET', 'EPIPE', 'UND_ERR_SOCKET'].includes(error?.cause?.code))) throw error;
+    onProgress({ phase: 'publish-retry', code: 'connection_lost' });
+    await nextTurn();
+    return rpc(db, 'publish_statistics_snapshot', params);
+  }
 }
 
 export async function runStatisticsWorker(db, { maxJobs = 8, timeBudgetMs = 240000, now = Date.now,
@@ -98,7 +115,7 @@ export async function runStatisticsWorker(db, { maxJobs = 8, timeBudgetMs = 2400
         } else {
           if (!payload) throw new Error('Empty statistics result');
           failurePhase = 'publish';
-          published = await rpc(db, 'publish_statistics_snapshot', { ...params, p_payload: payload });
+          published = await publishSnapshot(db, { ...params, p_payload: payload }, onProgress);
         }
       } else {
         failurePhase = 'legacy-compute';
@@ -123,9 +140,11 @@ export async function runStatisticsWorker(db, { maxJobs = 8, timeBudgetMs = 2400
       }
       await rpc(db, 'fail_statistics_job', { p_scope: job.scopeKey, p_lease: lease });
       // Log only a controlled phase and SQLSTATE; messages may contain payloads.
-      const code = /^[0-9A-Z]{5}$/.test(String(error?.code || '')) ? error.code
-        : error?.name === 'TimeoutError' || error?.name === 'AbortError' ? 'read_deadline' : 'statistics_job_failed';
-      results.push({ scope: job.scopeKey.startsWith('owner:') ? 'personal' : job.scopeKey, status: 'failed', failurePhase, code });
+      const code = /^(?:[0-9A-Z]{5}|PGRST\d{3})$/.test(String(error?.code || '')) ? error.code
+        : error?.name === 'TimeoutError' || error?.name === 'AbortError' ? 'read_deadline'
+          : error?.status === 0 ? 'connection_lost' : 'statistics_job_failed';
+      const httpStatus = Number.isInteger(error?.status) ? { httpStatus: error.status } : {};
+      results.push({ scope: job.scopeKey.startsWith('owner:') ? 'personal' : job.scopeKey, status: 'failed', failurePhase, code, ...httpStatus });
     }
     onProgress({ phase: 'job-finished', ...results.at(-1), elapsedMs: now() - started,
       jobMs: now() - jobStarted, previousFailures: job.failures || 0 });

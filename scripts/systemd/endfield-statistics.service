@@ -9,7 +9,7 @@ User=endfield
 WorkingDirectory=/opt/endfield-gacha
 EnvironmentFile=/etc/endfield/statistics.env
 ExecStart=/usr/bin/node --max-old-space-size=1536 scripts/run-statistics-worker.mjs
-TimeoutStartSec=8min
+TimeoutStartSec=13min
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
