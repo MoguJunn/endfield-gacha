@@ -275,7 +275,7 @@ describe('atomic pool workspace API', () => {
     const db = database();
     const read = db.rpc.getMockImplementation();
     db.rpc.mockImplementation((name, params) => name === 'commit_account_data_workbench_workspace'
-      ? { data: null, error: { message: code, code: '40001' } } : read(name, params));
+      ? { data: null, error: { message: code, code: 'PT409' } } : read(name, params));
     const res = await request('POST', { ...workspacePayload(), action: 'commit', validationToken: TOKEN });
     expect(res.statusCode).toBe(409); expect(res.body.code).toBe(code);
     expect(db.rpc.mock.calls.filter(([name]) => name === 'commit_account_data_workbench_workspace')).toHaveLength(1);
@@ -490,7 +490,7 @@ describe('data workbench API', () => {
     const db = database({ ownEntry, context: { ...emptyContext(), entries: [row()] } });
     const rpc = db.rpc.getMockImplementation();
     db.rpc.mockImplementation((name, params) => name === 'mutate_account_data_workbench_entry'
-      ? Promise.resolve({ error: { code: '40001', message: code } })
+      ? Promise.resolve({ error: { code: 'PT409', message: code } })
       : rpc(name, params));
     const res = await request('PATCH', { id: ID, expectedRevision: 1, entry: detail() });
     expect(res.statusCode).toBe(409);
@@ -558,7 +558,7 @@ describe('data workbench API', () => {
   it('surfaces database concurrency conflicts', async () => {
     const db = database();
     db.rpc.mockImplementation(async (name) => name === 'commit_account_data_workbench'
-      ? { error: { code: '40001', message: 'workbench_context_changed' } }
+      ? { error: { code: 'PT409', message: 'workbench_context_changed' } }
       : { data: name === 'get_app_visible_pools' ? [pool] : emptyContext() });
     expect((await request('POST', { ...payload(), action: 'commit' })).body.code).toBe('workbench_context_changed');
   });

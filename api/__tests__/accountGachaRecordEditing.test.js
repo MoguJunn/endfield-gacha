@@ -220,7 +220,7 @@ function createAdminClient() {
         const row = state.history.find(matchesLocator);
         if (!row) return { data: null, error: { code: 'P0002', message: 'history_record_not_found' } };
         if (row.edit_version !== args.p_expected_version) {
-          return { data: null, error: { code: '40001', message: 'history_record_conflict' } };
+          return { data: null, error: { code: 'PT409', message: 'history_record_conflict' } };
         }
         const oldValues = structuredClone(row);
         Object.assign(row, structuredClone(args.p_changes), {

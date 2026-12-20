@@ -1988,6 +1988,12 @@ async function commitStagedOfficialImport({ task, rows }) {
     { label: '正式写入导入记录' }
   );
   if (atomicError) {
+    if (atomicError.code === 'PT409') {
+      throw Object.assign(new Error('导入任务状态已变化，请刷新后检查导入结果'), {
+        code: 'official_import_task_state_changed', statusCode: 409,
+        details: { retryable: false, sourceCode: atomicError.code },
+      });
+    }
     const commitError = new Error(`正式写入导入记录失败：${atomicError.message || atomicError}`);
     commitError.code = atomicError.code || null;
     commitError.statusCode = isSupabaseConnectionPoolTimeout(atomicError) ? 503 : 500;

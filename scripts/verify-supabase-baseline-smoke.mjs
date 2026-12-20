@@ -1816,7 +1816,7 @@ async function main() {
     );
 
     if (auditRepairOnly) {
-      const testSql = (await Promise.all(['four-round-audit-repairs.sql', 'file-import-jobs.sql'].map(name =>
+      const testSql = (await Promise.all(['four-round-audit-repairs.sql', 'file-import-jobs.sql', 'statistics-recovery.sql'].map(name =>
         readFile(path.join(projectRoot, 'supabase', 'tests', name), 'utf8')))).join('\n');
       const populatedUpgrade = upgrade ? `
         INSERT INTO auth.users(id,email) VALUES ('00000000-0000-0000-0000-000000000211','upgrade@example.test');
@@ -1981,7 +1981,7 @@ async function main() {
           await psql(`SET request.jwt.claim.role = 'service_role'; SET lock_timeout = '10s'; DO $$ BEGIN
             BEGIN ${saveRoster('audit_roster_second').replace('SELECT', 'PERFORM')}
               RAISE EXCEPTION 'A stale catalog write replaced another administrator’s roster';
-            EXCEPTION WHEN serialization_failure THEN NULL;
+            EXCEPTION WHEN SQLSTATE 'PT409' THEN IF SQLERRM <> 'pool_catalog_edit_conflict' THEN RAISE; END IF;
             END;
           END $$;`);
         } finally {

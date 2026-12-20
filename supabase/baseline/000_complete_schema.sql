@@ -5,8 +5,8 @@
 --   1. 此文件由 scripts/generate-supabase-baseline.mjs 自动生成
 --   2. 合并主站前向迁移，在主站 190 号迁移前加载锁文件固定的 open-lottery 建表迁移
 --   3. 不包含 supabase/manual/ 下的 destructive / rollback / data-backfill 脚本
---   4. 生成时间: 2026-12-20T11:27:43.018Z
---   5. 覆盖范围: archive/001_init_tables.sql -> active/2026122002_file_import_jobs.sql
+--   4. 生成时间: 2026-12-20T16:46:50.036Z
+--   5. 覆盖范围: archive/001_init_tables.sql -> active/2026122007_statistics_recovery.sql
 -- ============================================
 
 -- >>> BEGIN MIGRATION: archive/001_init_tables.sql
@@ -43510,4 +43510,632 @@ GRANT EXECUTE ON FUNCTION public.cancel_file_upload(uuid,uuid),public.stage_file
  public.cleanup_file_imports() TO service_role;
 COMMIT;
 -- <<< END MIGRATION: active/2026122002_file_import_jobs.sql
+
+-- >>> BEGIN MIGRATION: active/2026122003_business_conflicts.sql
+-- PostgREST 14 retries SQLSTATE 40001 inside the request. A confirmed stale
+-- input cannot succeed on replay. Keep the existing message as the error key.
+BEGIN;
+SET LOCAL lock_timeout = '3s';
+DO $migration$
+DECLARE
+  fn record;
+  definition text;
+BEGIN
+  -- Preserve installation-specific grants, timeouts, owners and search paths.
+  -- Only rewrite explicit raises in these business functions. No handler for
+  -- real serialization errors or deadlocks is changed.
+  FOR fn IN SELECT p.oid, p.proname FROM pg_proc p
+    WHERE p.pronamespace='public'::regnamespace AND p.prokind='f'
+      AND p.proname IN ('account_revision_inverse','commit_account_data_workbench',
+        'commit_account_data_workbench_workspace','commit_official_import_records',
+        'delete_pool_catalog_checked','mutate_account_data_workbench_entry',
+        'revert_account_data_revision','save_file_history_rows','save_pool_catalog_checked',
+        'update_history_record_controlled','validate_account_data_workbench_workspace',
+        'stage_file_import_part','renew_file_import','commit_file_import_batch')
+      AND p.prosrc LIKE '%40001%'
+  LOOP
+    definition := regexp_replace(pg_get_functiondef(fn.oid),
+      $pattern$ERRCODE\s*=\s*'40001'$pattern$, $replacement$ERRCODE = 'PT409'$replacement$, 'gi');
+    IF position('40001' in definition)>0 THEN RAISE EXCEPTION 'Review conflict handling in %',fn.proname; END IF;
+    EXECUTE definition;
+  END LOOP;
+END $migration$;
+
+CREATE OR REPLACE FUNCTION public.update_history_server_label_atomic(
+  p_user_id uuid, p_game_uid text, p_source_scope text, p_source_region text,
+  p_server_id text, p_region text, p_merge boolean
+) RETURNS jsonb LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, public AS $$
+DECLARE
+  source_ids bigint[];
+  deleted_count integer := 0;
+  updated_count integer := 0;
+  locked_count integer;
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended(p_user_id::text,8612));
+  -- Reject stale previews before taking potentially thousands of tuple locks.
+  IF NOT EXISTS (SELECT 1 FROM public.history WHERE user_id=p_user_id AND game_uid=p_game_uid
+    AND server_scope=p_source_scope AND (p_source_scope<>'legacy' OR coalesce(region,'')=p_source_region)) THEN
+    RAISE EXCEPTION USING ERRCODE='PT409',MESSAGE='history_server_scope_changed';
+  END IF;
+  SELECT array_agg(h.id) INTO source_ids FROM (
+    SELECT id FROM public.history WHERE user_id=p_user_id AND game_uid=p_game_uid
+      AND (p_merge OR (server_scope=p_source_scope AND (p_source_scope<>'legacy' OR coalesce(region,'')=p_source_region)))
+    ORDER BY id FOR UPDATE
+  ) h;
+  locked_count := cardinality(source_ids);
+  IF source_ids IS NULL OR NOT EXISTS (SELECT 1 FROM public.history WHERE id=ANY(source_ids)
+    AND server_scope=p_source_scope AND (p_source_scope<>'legacy' OR coalesce(region,'')=p_source_region)) THEN
+    RAISE EXCEPTION USING ERRCODE='PT409',MESSAGE='history_server_scope_changed';
+  END IF;
+  IF p_merge THEN
+    IF EXISTS (SELECT 1 FROM public.history h WHERE h.id=ANY(source_ids) AND h.seq_id IS NOT NULL
+      GROUP BY h.pool_id,h.seq_id HAVING count(DISTINCT jsonb_build_array(
+        h.timestamp,h.rarity,coalesce(nullif(h.character_id,''),nullif(h.character_name,''),h.item_name),
+        h.is_free IS TRUE,h.is_info_book IS TRUE,h.special_type,h.pool_version,h.statistics_excluded,h.edit_version))>1) THEN
+      RAISE EXCEPTION USING ERRCODE='PT409',MESSAGE='history_server_merge_record_conflict';
+    END IF;
+    DELETE FROM public.history h USING (
+      SELECT id,row_number() OVER (PARTITION BY pool_id,seq_id ORDER BY (server_scope=p_server_id) DESC,id) AS pos
+      FROM public.history WHERE id=ANY(source_ids) AND seq_id IS NOT NULL
+    ) d WHERE h.id=d.id AND d.pos>1;
+    GET DIAGNOSTICS deleted_count=ROW_COUNT;
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.history WHERE id=ANY(source_ids)
+    AND (server_id,region) IS DISTINCT FROM (p_server_id,p_region)) THEN
+    UPDATE public.history SET server_id=p_server_id,region=p_region,updated_at=now()
+      WHERE id=ANY(source_ids) AND (server_id,region) IS DISTINCT FROM (p_server_id,p_region);
+    GET DIAGNOSTICS updated_count=ROW_COUNT;
+  END IF;
+  RETURN jsonb_build_object('updated',updated_count,'deletedDuplicates',deleted_count,
+    'unchanged',locked_count-deleted_count-updated_count);
+END $$;
+REVOKE ALL ON FUNCTION public.update_history_server_label_atomic(uuid,text,text,text,text,text,boolean) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.update_history_server_label_atomic(uuid,text,text,text,text,text,boolean) TO service_role;
+NOTIFY pgrst,'reload schema';
+COMMIT;
+-- <<< END MIGRATION: active/2026122003_business_conflicts.sql
+
+-- >>> BEGIN MIGRATION: active/2026122004_import_maintenance.sql
+BEGIN;
+SET LOCAL lock_timeout = '3s';
+
+-- The reconciler counts all accepted rows, including an identical re-import.
+-- Compare the actual assignments, including flags and the retained pool version.
+DO $migration$
+DECLARE
+  original text := pg_get_functiondef('public.commit_official_import_records(uuid,uuid,jsonb,jsonb)'::regprocedure);
+  revised text;
+BEGIN
+  revised := regexp_replace(original,
+    'special_type = EXCLUDED.special_type,\s+updated_at = NOW\(\);\s+GET DIAGNOSTICS v_history_count = ROW_COUNT;',
+    $change$special_type = EXCLUDED.special_type,
+    updated_at = NOW()
+  WHERE (history.record_id, history.pool_version, history.nick_name, history.rarity,
+    history.character_name, history.item_name, history.character_id, history.timestamp,
+    history.pity, history.is_free, history.import_free_status_known, history.is_info_book,
+    history.is_new, history.is_standard, history.server_id, history.region, history.batch_id, history.special_type)
+  IS DISTINCT FROM (EXCLUDED.record_id, COALESCE(EXCLUDED.pool_version,history.pool_version),
+    EXCLUDED.nick_name, EXCLUDED.rarity, EXCLUDED.character_name, EXCLUDED.item_name,
+    EXCLUDED.character_id, EXCLUDED.timestamp, EXCLUDED.pity, EXCLUDED.is_free, true,
+    EXCLUDED.is_info_book, EXCLUDED.is_new, EXCLUDED.is_standard, EXCLUDED.server_id,
+    EXCLUDED.region, EXCLUDED.batch_id, EXCLUDED.special_type);
+  v_history_count := jsonb_array_length(v_history);$change$);
+  IF revised=original OR position('import_free_status_known = true' IN original)=0 THEN
+    RAISE EXCEPTION 'Unexpected official history upsert';
+  END IF;
+  EXECUTE revised;
+END $migration$;
+
+-- On busy installations remove the redundant index concurrently before this
+-- transaction. Never drop the unique task/ordinal constraint or its index.
+DO $$
+BEGIN
+  IF to_regclass('public.idx_official_import_staged_task') IS NOT NULL THEN
+    IF NOT EXISTS (
+      SELECT FROM pg_index i JOIN pg_index u ON u.indrelid=i.indrelid
+        AND (i.indkey,i.indclass,i.indcollation,i.indoption)=(u.indkey,u.indclass,u.indcollation,u.indoption)
+      WHERE i.indexrelid='public.idx_official_import_staged_task'::regclass
+        AND i.indrelid='public.official_import_staged_records'::regclass
+        AND NOT i.indisunique AND NOT i.indisreplident AND u.indisunique AND u.indisvalid AND u.indisready
+        AND i.indpred IS NULL AND u.indpred IS NULL AND i.indexprs IS NULL AND u.indexprs IS NULL
+    ) THEN RAISE EXCEPTION 'Verify staged task index coverage'; END IF;
+    DROP INDEX public.idx_official_import_staged_task;
+  END IF;
+END $$;
+
+ALTER TABLE public.history SET (autovacuum_analyze_scale_factor=0.01,autovacuum_vacuum_scale_factor=0.04);
+ALTER TABLE public.history ALTER COLUMN pool_id SET STATISTICS 500;
+NOTIFY pgrst,'reload schema';
+COMMIT;
+-- <<< END MIGRATION: active/2026122004_import_maintenance.sql
+
+-- >>> BEGIN MIGRATION: active/2026122005_statistics_inputs.sql
+BEGIN;
+SET LOCAL lock_timeout='3s';
+SET LOCAL search_path=pg_catalog,public;
+
+-- Each owner is an independent unit for pity, copy count and history gaps.
+-- Only the source versions are durable. A crash empties the unlogged derived
+-- tables together and the missing receipts cause a rebuild before publication.
+CREATE SCHEMA statistics_internal;
+REVOKE ALL ON SCHEMA statistics_internal FROM PUBLIC,anon,authenticated,service_role;
+CREATE TABLE statistics_internal.sources (
+  user_id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  revision bigint NOT NULL DEFAULT 1
+);
+CREATE UNLOGGED TABLE statistics_internal.receipts (
+  user_id uuid PRIMARY KEY REFERENCES statistics_internal.sources ON DELETE CASCADE,
+  revision bigint NOT NULL, catalog text NOT NULL
+);
+CREATE UNLOGGED TABLE statistics_internal.blocks (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_id uuid NOT NULL REFERENCES statistics_internal.receipts ON DELETE CASCADE,
+  game_uid text, server_scope text, pool_id text NOT NULL, size integer NOT NULL, tuples json NOT NULL
+);
+CREATE INDEX blocks_owner ON statistics_internal.blocks(user_id,game_uid,server_scope);
+CREATE INDEX blocks_pool ON statistics_internal.blocks(pool_id);
+CREATE UNLOGGED TABLE statistics_internal.facts (
+  user_id uuid NOT NULL REFERENCES statistics_internal.receipts ON DELETE CASCADE,
+  pool_id text NOT NULL, server_id text, region text, rarity integer, special_type text, is_free boolean,
+  classified_pool_type text, is_standard_calc boolean, is_target_calc boolean,
+  pool_type text, pool_standard boolean, pool_target boolean, rn bigint,
+  has_interval boolean, six_star_pity bigint, five_sum bigint, five_count bigint,
+  n bigint, first_at timestamptz, timestamp timestamptz, updated_at timestamptz, created_at timestamptz
+);
+CREATE INDEX facts_owner ON statistics_internal.facts(user_id);
+CREATE UNLOGGED TABLE statistics_internal.copies (
+  user_id uuid NOT NULL REFERENCES statistics_internal.receipts ON DELETE CASCADE,
+  classified_pool_type text, item_key text, item_type text, rarity integer, copies bigint
+);
+CREATE INDEX copies_owner ON statistics_internal.copies(user_id);
+CREATE UNLOGGED TABLE statistics_internal.catalog_items (
+  user_id uuid NOT NULL REFERENCES statistics_internal.receipts ON DELETE CASCADE,
+  pool_id text, item_name text, rarity integer, n bigint
+);
+CREATE INDEX catalog_items_owner ON statistics_internal.catalog_items(user_id);
+CREATE UNLOGGED TABLE statistics_internal.ranking_items (
+  user_id uuid NOT NULL REFERENCES statistics_internal.receipts ON DELETE CASCADE,
+  pool_id text, item_name text, character_name text, rarity integer, is_free boolean, special_type text
+);
+CREATE INDEX ranking_items_owner ON statistics_internal.ranking_items(user_id);
+
+-- The work table exists only to run the same trusted window and interruption
+-- rules on a bounded set. The writer truncates it before committing each batch.
+CREATE UNLOGGED TABLE statistics_internal.batch AS
+  SELECT * FROM public.statistics_history WITH NO DATA;
+DO $$
+DECLARE name text; definition text;
+BEGIN
+  FOREACH name IN ARRAY ARRAY['statistics_pity_intervals','statistics_copy_history'] LOOP
+    definition := pg_get_viewdef(('public.'||name)::regclass);
+    IF position('statistics_history' IN definition)=0 THEN RAISE EXCEPTION 'Verify %',name; END IF;
+    EXECUTE format('CREATE VIEW statistics_internal.%I AS %s',name,
+      regexp_replace(definition,'(public\.)?statistics_history\M','statistics_internal.batch','g'));
+  END LOOP;
+END $$;
+
+CREATE FUNCTION statistics_internal.invalidate() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,statistics_internal AS $$
+DECLARE changes text;
+BEGIN
+  changes := CASE TG_OP WHEN 'INSERT' THEN 'SELECT user_id FROM incoming'
+    WHEN 'DELETE' THEN 'SELECT user_id FROM outgoing'
+    ELSE 'SELECT user_id FROM incoming UNION SELECT user_id FROM outgoing' END;
+  EXECUTE 'INSERT INTO statistics_internal.sources AS s(user_id)
+    SELECT DISTINCT c.user_id FROM ('||changes||') c JOIN auth.users u ON u.id=c.user_id ORDER BY 1
+    ON CONFLICT (user_id) DO UPDATE SET revision=s.revision+1';
+  -- Do not retain cached tuples of removed records or newly excluded accounts.
+  IF TG_OP<>'INSERT' OR TG_TABLE_NAME='account_statistics_exclusions' THEN
+    EXECUTE 'DELETE FROM statistics_internal.receipts WHERE user_id IN ('||changes||')';
+  END IF;
+  RETURN NULL;
+END $$;
+DO $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['history','account_statistics_exclusions'] LOOP
+    EXECUTE format('CREATE TRIGGER statistics_input_insert AFTER INSERT ON public.%I REFERENCING NEW TABLE AS incoming FOR EACH STATEMENT EXECUTE FUNCTION statistics_internal.invalidate()',t);
+    EXECUTE format('CREATE TRIGGER statistics_input_update AFTER UPDATE ON public.%I REFERENCING OLD TABLE AS outgoing NEW TABLE AS incoming FOR EACH STATEMENT EXECUTE FUNCTION statistics_internal.invalidate()',t);
+    EXECUTE format('CREATE TRIGGER statistics_input_delete AFTER DELETE ON public.%I REFERENCING OLD TABLE AS outgoing FOR EACH STATEMENT EXECUTE FUNCTION statistics_internal.invalidate()',t);
+  END LOOP;
+END $$;
+INSERT INTO statistics_internal.sources(user_id) SELECT id FROM auth.users;
+
+CREATE FUNCTION statistics_internal.catalog_version() RETURNS text
+LANGUAGE sql STABLE SET search_path=pg_catalog,public SET timezone='UTC' AS $$
+  SELECT md5(jsonb_build_array(
+    (SELECT jsonb_agg(jsonb_build_array(pool_id,type,up_character,extra_rule_profile,extra_series_key,start_time,end_time) ORDER BY pool_id) FROM public.pools),
+    (SELECT jsonb_agg(jsonb_build_array(id,name,type) ORDER BY id) FROM public.characters))::text);
+$$;
+CREATE VIEW statistics_internal.pending AS
+  SELECT s.user_id,s.revision FROM statistics_internal.sources s
+    LEFT JOIN statistics_internal.receipts r USING(user_id)
+    WHERE r.revision IS DISTINCT FROM s.revision OR r.catalog IS DISTINCT FROM (SELECT statistics_internal.catalog_version());
+
+CREATE FUNCTION public.prepare_statistics_inputs(p_limit integer DEFAULT 48) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public SET jit=off SET timezone='UTC'
+SET max_parallel_workers_per_gather=0 SET statement_timeout='30s' SET plan_cache_mode=force_custom_plan AS $$
+DECLARE owners uuid[]; versions bigint[]; signature text; n integer;
+BEGIN
+  IF p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 128 THEN RAISE EXCEPTION 'Invalid statistics batch'; END IF;
+  IF NOT pg_try_advisory_xact_lock(7616039103) THEN RETURN jsonb_build_object('busy',true); END IF;
+  SELECT statistics_internal.catalog_version() INTO signature;
+  SELECT array_agg(user_id ORDER BY user_id),array_agg(revision ORDER BY user_id) INTO owners,versions
+    FROM (SELECT user_id,revision FROM statistics_internal.pending ORDER BY user_id LIMIT p_limit) q;
+  IF owners IS NULL THEN RETURN jsonb_build_object('owners',0,'rows',0); END IF;
+  TRUNCATE statistics_internal.batch;
+  INSERT INTO statistics_internal.batch SELECT * FROM public.statistics_history h WHERE h.user_id=ANY(owners);
+  GET DIAGNOSTICS n=ROW_COUNT;
+  ANALYZE statistics_internal.batch;
+  DELETE FROM statistics_internal.receipts WHERE user_id=ANY(owners);
+  INSERT INTO statistics_internal.receipts SELECT u,v,signature FROM unnest(owners,versions) s(u,v);
+
+  -- The id order and all 16 fields match read_statistics_history_compact_page.
+  INSERT INTO statistics_internal.blocks(user_id,game_uid,server_scope,pool_id,size,tuples)
+  SELECT user_id,uid,scope,pool_id,count(*),json_agg(json_build_array(id,record_id,user_id,game_uid,
+    scope,pool_id,pool_version,character_id,CASE WHEN coalesce(character_id,'')<>'' THEN '' ELSE character_name END,
+    rarity,timestamp,seq_id,is_new,is_free,is_info_book,special_type) ORDER BY id)
+  FROM (SELECT h.*,nullif(btrim(game_uid),'') AS uid,coalesce(server_scope,server_id,region,'unknown') AS scope,
+    (row_number() OVER (PARTITION BY user_id,btrim(game_uid),server_scope,pool_id ORDER BY id)-1)/5000 AS part
+    FROM statistics_internal.batch h) b
+  GROUP BY user_id,uid,scope,pool_id,part;
+
+  -- Keep the existing global and per-pool classifications distinct. Only
+  -- six-star events need their original paid position for the 120-pull rule.
+  INSERT INTO statistics_internal.facts
+  WITH base AS MATERIALIZED (
+    SELECT h.*,p.type,p.up_character,
+      p.type IN ('standard','beginner') OR h.pool_id IN ('standard','beginner') AS standard,
+      p.type='extra' OR h.pool_id LIKE 'joint_%' OR h.pool_id LIKE 'extra_%' AS extra,
+      lower(trim(coalesce(nullif(h.character_name,''),nullif(h.item_name,''),''))) AS label,
+      lower(trim(p.up_character)) AS target,
+      count(*) FILTER (WHERE special_type IS DISTINCT FROM 'gift' AND is_free IS NOT TRUE) OVER
+        (PARTITION BY h.pool_id,h.user_id ORDER BY h.record_id ROWS UNBOUNDED PRECEDING) AS paid_position
+    FROM statistics_internal.batch h LEFT JOIN public.pools p ON p.pool_id=h.pool_id
+  ), classified AS (
+    SELECT b.*,coalesce(label<>'' AND (label LIKE '%'||target||'%' OR target LIKE '%'||label||'%'),false) AS hit,
+      CASE WHEN extra THEN 'extra' WHEN type IN ('limited','limited_character') THEN 'limited'
+        WHEN type IN ('weapon','limited_weapon') THEN 'weapon' WHEN standard THEN 'standard'
+        WHEN split_part(pool_id,'_',1)='special' THEN 'limited'
+        WHEN split_part(pool_id,'_',1) IN ('weaponbox','weponbox') THEN 'weapon'
+        WHEN is_standard THEN 'standard' ELSE 'limited' END AS kind
+    FROM base b
+  )
+  SELECT h.user_id,h.pool_id,h.server_id,h.region,h.rarity,h.special_type,h.is_free,h.kind,
+    CASE WHEN standard THEN true WHEN rarity=6 AND extra THEN false
+      WHEN rarity=6 AND up_character<>'' THEN NOT hit ELSE coalesce(is_standard,false) END,
+    CASE WHEN rarity<>6 OR standard THEN false WHEN extra THEN true ELSE up_character<>'' AND hit END,
+    CASE WHEN extra THEN 'extra' WHEN type IN ('limited','limited_character') OR h.pool_id LIKE 'special_%' THEN 'limited'
+      WHEN type IN ('weapon','limited_weapon') OR h.pool_id LIKE 'weapon%' OR h.pool_id LIKE 'wepon%' THEN 'weapon'
+      WHEN standard OR is_standard THEN 'standard' ELSE 'limited' END,
+    CASE WHEN standard THEN true WHEN rarity=6 AND extra THEN false
+      WHEN rarity=6 AND up_character<>'' AND label<>'' THEN NOT hit ELSE coalesce(is_standard,false) END,
+    CASE WHEN rarity<>6 OR standard THEN false WHEN extra THEN true
+      WHEN up_character<>'' AND label<>'' THEN hit ELSE is_standard IS NOT TRUE END,
+    CASE WHEN rarity=6 THEN paid_position END,ti.id IS NOT NULL,ti.six_star_pity,
+    sum(ti.five_star_pity)::bigint,count(ti.five_star_pity),count(*),min(h.timestamp),max(h.timestamp),max(h.updated_at),max(h.created_at)
+  FROM classified h LEFT JOIN statistics_internal.statistics_pity_intervals ti ON ti.id=h.id AND ti.user_id=h.user_id
+  GROUP BY 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,h.timestamp::date;
+
+  INSERT INTO statistics_internal.ranking_items
+    SELECT user_id,pool_id,item_name,character_name,rarity,is_free,special_type
+    FROM statistics_internal.batch WHERE rarity>=5 AND special_type IS DISTINCT FROM 'gift';
+  INSERT INTO statistics_internal.catalog_items
+    SELECT user_id,pool_id,item_name,rarity,count(*) FROM statistics_internal.statistics_copy_history
+    WHERE special_type IS DISTINCT FROM 'gift' AND item_name<>'' GROUP BY 1,2,3,4;
+
+  INSERT INTO statistics_internal.copies
+  WITH items AS (
+    SELECT h.user_id,h.rarity,coalesce(nullif(h.character_name,''),nullif(h.item_name,''),'') AS label,
+      CASE WHEN p.type='extra' OR h.pool_id LIKE 'joint_%' OR h.pool_id LIKE 'extra_%' THEN 'extra'
+        WHEN p.type IN ('limited','limited_character') THEN 'limited' WHEN p.type IN ('weapon','limited_weapon') THEN 'weapon'
+        WHEN p.type IN ('standard','beginner') OR h.pool_id IN ('standard','beginner') THEN 'standard'
+        WHEN split_part(h.pool_id,'_',1)='special' THEN 'limited'
+        WHEN split_part(h.pool_id,'_',1) IN ('weaponbox','weponbox') THEN 'weapon' ELSE 'standard' END AS kind
+    FROM statistics_internal.statistics_copy_history h LEFT JOIN public.pools p ON h.pool_id=p.pool_id
+    WHERE h.special_type IS DISTINCT FROM 'gift'
+  )
+  SELECT i.user_id,i.kind,coalesce(c.id::text,lower(trim(label))),
+    CASE WHEN label='' OR i.rarity<4 THEN 'ignored' ELSE coalesce(c.type,CASE WHEN kind='weapon' THEN 'weapon' ELSE 'character' END) END,
+    i.rarity,count(*) FROM items i LEFT JOIN public.characters c ON lower(c.name)=lower(trim(label))
+    GROUP BY 1,2,3,4,5;
+  TRUNCATE statistics_internal.batch;
+  -- Discard work if a concurrent change has already invalidated its source.
+  DELETE FROM statistics_internal.receipts r USING statistics_internal.sources s
+    WHERE s.user_id=r.user_id AND r.user_id=ANY(owners) AND s.revision<>r.revision;
+  RETURN jsonb_build_object('owners',cardinality(owners),'rows',n);
+END $$;
+REVOKE ALL ON FUNCTION public.prepare_statistics_inputs(integer) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.prepare_statistics_inputs(integer) TO service_role;
+
+CREATE FUNCTION public.statistics_context_manifest(p_members text[],p_context text[]) RETURNS json
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,statistics_internal SET jit=off AS $$
+BEGIN
+  IF EXISTS(SELECT FROM pending) THEN RAISE EXCEPTION USING ERRCODE='PT409',MESSAGE='statistics_inputs_changed'; END IF;
+  RETURN (WITH contributors AS MATERIALIZED (
+    SELECT DISTINCT user_id,game_uid,server_scope FROM blocks WHERE pool_id=ANY(p_members) AND game_uid IS NOT NULL
+  ) SELECT coalesce(json_agg(json_build_array(b.id,b.size) ORDER BY b.id),'[]'::json)
+    FROM blocks b LEFT JOIN contributors c USING(user_id,game_uid,server_scope)
+    WHERE b.pool_id=ANY(p_members) OR (b.pool_id=ANY(p_context) AND c.user_id IS NOT NULL));
+END $$;
+CREATE FUNCTION public.read_statistics_context_blocks(p_ids bigint[]) RETURNS json
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,statistics_internal SET jit=off AS $$
+  SELECT json_agg(json_build_array(b.id,b.tuples) ORDER BY b.id) FROM blocks b
+    JOIN receipts r USING(user_id) JOIN sources s USING(user_id)
+    WHERE b.id=ANY(p_ids) AND r.revision=s.revision AND cardinality(p_ids) BETWEEN 1 AND 512;
+$$;
+REVOKE ALL ON FUNCTION public.statistics_context_manifest(text[],text[]),public.read_statistics_context_blocks(bigint[]) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.statistics_context_manifest(text[],text[]),public.read_statistics_context_blocks(bigint[]) TO service_role;
+NOTIFY pgrst,'reload schema';
+COMMIT;
+-- <<< END MIGRATION: active/2026122005_statistics_inputs.sql
+
+-- >>> BEGIN MIGRATION: active/2026122006_statistics_rollups.sql
+BEGIN;
+SET LOCAL lock_timeout='3s';
+SET LOCAL search_path=pg_catalog,public;
+
+-- Use the installed v6 projections (also the reference for regression tests).
+-- Only the worker uses these private routines. Fail the migration on an unknown
+-- projection instead of silently using a different denominator.
+CREATE FUNCTION statistics_internal.section(body text,first_marker text,last_marker text,replacement text)
+RETURNS text LANGUAGE plpgsql AS $$
+DECLARE a integer:=strpos(body,first_marker); b integer:=strpos(body,last_marker);
+BEGIN
+  IF a=0 OR b<=a THEN RAISE EXCEPTION 'Review statistics projection % / %',first_marker,last_marker; END IF;
+  RETURN left(body,a-1)||replacement||substr(body,b);
+END $$;
+DO $migration$
+DECLARE body text; fn text;
+BEGIN
+  SELECT prosrc INTO STRICT body FROM pg_proc WHERE oid='public.get_global_stats()'::regprocedure;
+  body:=statistics_internal.section(body,'WITH trusted_pity','contributor_regions AS', $sql$
+    WITH valid_pulls AS MATERIALIZED (
+      SELECT * FROM statistics_internal.facts WHERE special_type IS DISTINCT FROM 'gift' AND is_free IS NOT TRUE
+    ), $sql$);
+  body:=replace(body,'COUNT(*) AS paid_pull_count','sum(vp.n) AS paid_pull_count');
+  body:=statistics_internal.section(body,'history_counts AS','valid_counts AS', $sql$
+    history_counts AS (
+      SELECT sum(n) FILTER (WHERE special_type IS DISTINCT FROM 'gift') AS total_pulls_with_free,
+        sum(n) FILTER (WHERE special_type IS DISTINCT FROM 'gift' AND is_free) AS free_pull_count,
+        sum(n) FILTER (WHERE special_type='gift') AS gift_total,
+        sum(n) FILTER (WHERE special_type='gift' AND rarity=6 AND classified_pool_type='limited') AS char_gift,
+        sum(n) FILTER (WHERE special_type='gift' AND rarity=6 AND classified_pool_type='weapon' AND NOT is_standard_calc) AS weapon_gift_limited,
+        sum(n) FILTER (WHERE special_type='gift' AND rarity=6 AND classified_pool_type='weapon' AND is_standard_calc) AS weapon_gift_standard
+      FROM statistics_internal.facts
+    ), type_counts AS MATERIALIZED (
+      SELECT classified_pool_type,sum(n) AS total, sum(n) FILTER (WHERE rarity=6) AS six,
+        sum(n) FILTER (WHERE rarity=6 AND NOT is_standard_calc) AS six_star_limited,
+        sum(n) FILTER (WHERE rarity=6 AND is_standard_calc) AS six_star_standard,
+        sum(n) FILTER (WHERE rarity=5) AS five,sum(n) FILTER (WHERE rarity<=4) AS four
+      FROM valid_pulls GROUP BY classified_pool_type
+    ), $sql$);
+  body:=statistics_internal.section(body,'six_star_numbered AS','target_hit_rows AS', $sql$
+    six_star_pity AS MATERIALIZED (
+      SELECT pool_id,user_id,is_standard_calc,is_target_calc,classified_pool_type,rn,six_star_pity AS pity
+      FROM valid_pulls WHERE rarity=6
+    ), $sql$);
+  body:=statistics_internal.section(body,'(SELECT count(*) FROM trusted_pity', $marker$'avgPity', gap.avg_pity$marker$,
+    '(SELECT count(*) FROM valid_pulls WHERE rarity=6 AND has_interval AND six_star_pity IS NULL)), ');
+  IF strpos(body,'sum(vp.n)')=0 THEN RAISE EXCEPTION 'Check paid pull counts'; END IF;
+  EXECUTE format('CREATE FUNCTION statistics_internal.get_global_stats() RETURNS json LANGUAGE sql AS %L',body);
+
+  SELECT prosrc INTO STRICT body FROM pg_proc WHERE oid='public.get_pool_type_quota_stats()'::regprocedure;
+  body:=statistics_internal.section(body,'WITH history_base','character_quota_by_type AS', $sql$
+    WITH character_copies AS (
+      SELECT classified_pool_type,user_id,item_key,max(rarity) AS rarity,sum(copies)::bigint AS copies
+      FROM statistics_internal.copies WHERE item_type NOT IN ('ignored','weapon') GROUP BY 1,2,3
+    ), $sql$);
+  body:=statistics_internal.section(body,'weapon_quota_by_type AS','pool_types AS', $sql$
+    weapon_quota_by_type AS (
+      SELECT classified_pool_type,sum(copies*CASE WHEN rarity>=6 THEN 50 WHEN rarity=5 THEN 10 ELSE 0 END) AS aic_quota_direct
+      FROM statistics_internal.copies WHERE item_type='weapon' GROUP BY 1
+    ), extra_pull_quota_by_type AS (
+      SELECT 'extra'::text AS classified_pool_type,sum(copies) AS bond_quota_direct
+      FROM statistics_internal.copies WHERE classified_pool_type='extra'
+    ), $sql$);
+  EXECUTE format('CREATE FUNCTION statistics_internal.get_pool_type_quota_stats() RETURNS json LANGUAGE sql AS %L',body);
+
+  SELECT prosrc INTO STRICT body FROM pg_proc WHERE oid='public.get_contributor_activity_stats(integer)'::regprocedure;
+  body:=replace(body,'public.statistics_history','statistics_internal.facts');
+  EXECUTE format('CREATE FUNCTION statistics_internal.get_contributor_activity_stats(p_window_days int) RETURNS jsonb LANGUAGE plpgsql AS %L',body);
+
+  SELECT prosrc INTO STRICT body FROM pg_proc WHERE oid='public.get_character_catalog_stats()'::regprocedure;
+  body:=statistics_internal.section(body,'valid_history AS','contributors AS','valid_history AS (SELECT * FROM statistics_internal.catalog_items), ');
+  body:=replace(body,'COUNT(*)::BIGINT AS copies','sum(h.n)::bigint AS copies');
+  body:=replace(body,'WHEN h.rarity >= 6 THEN 50','WHEN h.rarity >= 6 THEN 50*h.n');
+  body:=replace(body,'WHEN h.rarity = 5 THEN 10','WHEN h.rarity = 5 THEN 10*h.n');
+  body:=replace(body,'COUNT(*)::BIGINT AS bond_quota_direct','coalesce(sum(h.n),0)::bigint AS bond_quota_direct');
+  IF strpos(body,'sum(h.n)::bigint AS copies')=0 OR strpos(body,'50*h.n')=0 OR strpos(body,'10*h.n')=0
+    OR strpos(body,'coalesce(sum(h.n),0)')=0 THEN RAISE EXCEPTION 'Check catalog copy weights'; END IF;
+  EXECUTE format('CREATE FUNCTION statistics_internal.get_character_catalog_stats() RETURNS json LANGUAGE plpgsql AS %L',body);
+
+  SELECT prosrc INTO STRICT body FROM pg_proc WHERE oid='public.get_character_ranking_stats()'::regprocedure;
+  body:=replace(body,'public.statistics_history','statistics_internal.ranking_items');
+  EXECUTE format('CREATE FUNCTION statistics_internal.get_character_ranking_stats() RETURNS json LANGUAGE plpgsql AS %L',body);
+
+  FOREACH fn IN ARRAY ARRAY['get_global_stats','get_character_ranking_stats','get_character_catalog_stats'] LOOP
+    SELECT prosrc INTO STRICT body FROM pg_proc WHERE oid=('public.'||fn||'_cached(integer)')::regprocedure;
+    body:=regexp_replace(body,'SELECT count\(\*\) INTO v_current_count FROM public.statistics_history;',
+      'SELECT coalesce(sum(n),0) INTO v_current_count FROM statistics_internal.facts;','i');
+    body:=replace(body,'public.statistics_history','statistics_internal.facts');
+    body:=replace(body,'public.get_','statistics_internal.get_');
+    body:=regexp_replace(body,'EXCEPTION WHEN query_canceled THEN','EXCEPTION WHEN query_canceled THEN RAISE;','gi');
+    IF strpos(body,'statistics_internal.'||fn||'()')=0 OR strpos(body,'coalesce(sum(n),0)')=0 THEN
+      RAISE EXCEPTION 'Review % cache',fn;
+    END IF;
+    EXECUTE format('CREATE FUNCTION statistics_internal.%I(p_buffer_seconds int) RETURNS json LANGUAGE plpgsql AS %L',fn||'_cached',body);
+  END LOOP;
+
+  SELECT prosrc INTO STRICT body FROM pg_proc WHERE oid='public.refresh_public_pool_analytics_cache()'::regprocedure;
+  body:=statistics_internal.section(body,'TRUNCATE public.public_pool_analytics_cache','pity_ranges AS', $sql$
+    DELETE FROM public.public_pool_analytics_cache;
+    WITH visible_history AS MATERIALIZED (
+      SELECT * FROM statistics_internal.facts WHERE special_type IS DISTINCT FROM 'gift'
+    ), paid_history AS MATERIALIZED (
+      SELECT * FROM visible_history WHERE is_free IS NOT TRUE
+    ), six_star_pity AS (
+      SELECT pool_id,pool_standard AS is_standard_calc,six_star_pity AS pity FROM paid_history WHERE rarity=6
+    ), $sql$);
+  body:=statistics_internal.section(body,'pool_counts AS','INSERT INTO public.public_pool_analytics_cache', $sql$
+    pool_counts AS (
+      SELECT pool_id,max(pool_type) AS pool_type,sum(n) AS total_pulls,
+        sum(n) FILTER (WHERE rarity<=4) AS four_star,sum(n) FILTER (WHERE rarity=5) AS five_star,
+        sum(n) FILTER (WHERE rarity=6) AS six_star,sum(n) FILTER (WHERE rarity=6 AND pool_target) AS target_six_star,
+        sum(n) FILTER (WHERE rarity=6 AND pool_standard) AS offrate_six_star,
+        min(first_at) AS first_pull_at,max(timestamp) AS last_pull_at,max(updated_at) AS latest_history_update
+      FROM paid_history GROUP BY 1
+    ), pool_free_counts AS (
+      SELECT pool_id,sum(n) AS total_pulls_with_free,sum(n) FILTER (WHERE is_free) AS free_pull_count
+      FROM visible_history GROUP BY 1
+    ), six_star_avg AS (
+      SELECT pool_id,round(avg(pity),2) AS avg_pity_six_star FROM six_star_pity GROUP BY 1
+    ), five_star_avg AS (
+      SELECT pool_id,round(sum(five_sum)/nullif(sum(five_count),0),2) AS avg_pity_five_star
+      FROM paid_history WHERE rarity=5 GROUP BY 1
+    ) $sql$);
+  EXECUTE format('CREATE FUNCTION statistics_internal.refresh_pools() RETURNS jsonb LANGUAGE plpgsql AS %L',body);
+
+  SELECT prosrc INTO STRICT body FROM pg_proc WHERE oid='public.refresh_public_pool_trend_cache()'::regprocedure;
+  body:=statistics_internal.section(body,'WITH daily AS','scopes AS (', $sql$
+    WITH daily AS MATERIALIZED (
+      SELECT timestamp::date AS day,pool_id,pool_type,sum(n) AS pulls,
+        coalesce(sum(n) FILTER (WHERE rarity=6),0) AS six_star,
+        coalesce(sum(n) FILTER (WHERE rarity=5),0) AS five_star,max(updated_at) AS latest_update
+      FROM statistics_internal.facts WHERE timestamp IS NOT NULL AND special_type IS DISTINCT FROM 'gift' AND is_free IS NOT TRUE
+      GROUP BY 1,2,3
+    ), $sql$);
+  EXECUTE format('CREATE FUNCTION statistics_internal.refresh_trends() RETURNS jsonb LANGUAGE plpgsql AS %L',body);
+END $migration$;
+DROP FUNCTION statistics_internal.section(text,text,text,text);
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA statistics_internal FROM PUBLIC,anon,authenticated,service_role;
+COMMIT;
+-- <<< END MIGRATION: active/2026122006_statistics_rollups.sql
+
+-- >>> BEGIN MIGRATION: active/2026122007_statistics_recovery.sql
+BEGIN;
+SET LOCAL lock_timeout='3s';
+
+-- Track the same invalidations, but give the trend cache its own lease,
+-- transaction, retry clock and last complete generation.
+CREATE FUNCTION statistics_internal.mark_trends() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
+BEGIN
+  INSERT INTO public.statistics_jobs(scope_key) VALUES('public_trends')
+    ON CONFLICT(scope_key) DO UPDATE SET revision=statistics_jobs.revision+1;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER mark_trends AFTER UPDATE OF revision ON public.statistics_jobs
+  FOR EACH ROW WHEN (NEW.scope_key='public_analytics' AND NEW.revision<>OLD.revision)
+  EXECUTE FUNCTION statistics_internal.mark_trends();
+INSERT INTO public.statistics_jobs(scope_key) VALUES('public_trends');
+
+CREATE OR REPLACE FUNCTION public.compute_legacy_statistics(p_scope text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public SET timezone='UTC' AS $$
+DECLARE result jsonb;
+BEGIN
+  IF EXISTS (SELECT FROM statistics_internal.pending) THEN
+    RAISE EXCEPTION USING ERRCODE='PT409',MESSAGE='statistics_inputs_changed';
+  END IF;
+  CASE p_scope
+    WHEN 'global_summary' THEN
+      DELETE FROM public.stats_cache WHERE cache_key LIKE 'global_stats%';
+      result:=statistics_internal.get_global_stats_cached(0)::jsonb;
+      IF result#>>'{contributorActivity,degraded}'='true' THEN RAISE EXCEPTION 'Incomplete contributor activity'; END IF;
+    WHEN 'character_ranking' THEN
+      DELETE FROM public.stats_cache WHERE cache_key LIKE 'character_ranking%';
+      result:=statistics_internal.get_character_ranking_stats_cached(0)::jsonb;
+    WHEN 'character_catalog' THEN
+      DELETE FROM public.stats_cache WHERE cache_key LIKE 'character_catalog%';
+      result:=statistics_internal.get_character_catalog_stats_cached(0)::jsonb;
+    WHEN 'public_analytics' THEN
+      result:=statistics_internal.refresh_pools();
+      result:=result||jsonb_build_object('pool',result,'cacheVersion',((extract(epoch FROM now())*1000)::bigint)::text);
+    WHEN 'public_trends' THEN
+      result:=statistics_internal.refresh_trends();
+      UPDATE public.site_config SET value=jsonb_build_object('version',((extract(epoch FROM now())*1000)::bigint)::text,
+        'scope','stats','reason','refresh_public_pool_trend_cache','updatedAt',now())::text,updated_at=now()
+        WHERE key='public_cache_epoch';
+    ELSE RAISE EXCEPTION 'Invalid statistics scope';
+  END CASE;
+  RETURN result;
+END $$;
+REVOKE ALL ON FUNCTION public.compute_legacy_statistics(text) FROM PUBLIC,anon,authenticated;
+
+-- A long-running transaction must check wall time at publication too.
+DO $$
+DECLARE body text:=pg_get_functiondef('public.publish_statistics_snapshot(text,bigint,uuid,jsonb,text)'::regprocedure);
+BEGIN
+  body:=regexp_replace(body,'v_job.lease_until\s*<\s*now\(\)','v_job.lease_until<clock_timestamp()','i');
+  IF strpos(body,'lease_until<clock_timestamp()')=0 THEN RAISE EXCEPTION 'Review lease expiration'; END IF;
+  EXECUTE body;
+END $$;
+
+CREATE TABLE statistics_internal.read_backoff (
+  dependency text PRIMARY KEY CHECK (dependency IN ('characters','inputs')),
+  failures integer NOT NULL DEFAULT 0, retry_at timestamptz
+);
+INSERT INTO statistics_internal.read_backoff(dependency) VALUES('characters'),('inputs');
+CREATE FUNCTION statistics_internal.dependency(scope text) RETURNS text
+LANGUAGE sql STABLE SET search_path=pg_catalog,public AS $$
+  SELECT CASE WHEN scope LIKE 'owner:%' THEN 'personal'
+    WHEN scope IN ('group:weapon_standard','group:weapon_limited','group:extra:reconstruction_claim')
+      OR (scope LIKE 'pool:%' AND EXISTS (SELECT FROM public.pools p WHERE p.pool_id=substr(scope,6)
+        AND (p.type IN ('weapon','limited_weapon') OR p.extra_rule_profile='reconstruction_weapon_v1'))) THEN 'weapon'
+    WHEN scope LIKE 'pool:%' OR scope LIKE 'group:%' THEN 'characters' ELSE 'inputs' END;
+$$;
+CREATE OR REPLACE FUNCTION public.claim_statistics_job(p_lease uuid) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
+DECLARE job public.statistics_jobs; cadence integer; dependency_name text; pending boolean; paused boolean;
+BEGIN
+  SELECT refresh_minutes INTO cadence FROM public.statistics_worker_maintenance WHERE singleton;
+  SELECT EXISTS(SELECT FROM statistics_internal.pending) INTO pending;
+  SELECT coalesce(retry_at>now(),false) INTO paused FROM statistics_internal.read_backoff WHERE dependency='characters';
+  SELECT * INTO job FROM public.statistics_jobs j
+    WHERE (revision<>published_revision OR scope_key='global_summary')
+      AND (computed_at IS NULL OR next_refresh_at<=now())
+      AND (lease_until IS NULL OR lease_until<now()) AND (retry_at IS NULL OR retry_at<=now())
+      AND (NOT pending OR statistics_internal.dependency(scope_key) IN ('personal','weapon'))
+      AND (NOT paused OR statistics_internal.dependency(scope_key)<>'characters')
+    ORDER BY CASE WHEN scope_key LIKE 'owner:%' THEN 0 WHEN scope_key NOT LIKE '%:%' THEN 1
+      WHEN statistics_internal.dependency(scope_key)='weapon' THEN 2 ELSE 3 END,
+      next_refresh_at,scope_key FOR UPDATE SKIP LOCKED LIMIT 1;
+  IF NOT FOUND THEN RETURN NULL; END IF;
+  dependency_name:=statistics_internal.dependency(job.scope_key);
+  IF dependency_name='personal' AND cadence=15 THEN cadence:=5; END IF;
+  UPDATE public.statistics_jobs SET lease_id=p_lease,lease_until=now()+interval '5 minutes',refresh_minutes=cadence
+    WHERE scope_key=job.scope_key;
+  RETURN jsonb_build_object('scopeKey',job.scope_key,'revision',job.revision,'refreshMinutes',cadence,
+    'dependency',dependency_name,'failures',job.failure_count);
+END $$;
+
+CREATE FUNCTION public.note_statistics_read(p_dependency text,p_success boolean,p_scope text DEFAULT NULL,p_lease uuid DEFAULT NULL)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $$
+BEGIN
+  IF p_dependency='characters' AND NOT EXISTS(SELECT FROM public.statistics_jobs
+    WHERE scope_key=p_scope AND lease_id=p_lease AND lease_until>=clock_timestamp()
+      AND statistics_internal.dependency(scope_key)='characters') THEN RETURN; END IF;
+  UPDATE statistics_internal.read_backoff SET failures=CASE WHEN p_success THEN 0 ELSE failures+1 END,
+    retry_at=CASE WHEN NOT p_success THEN now()+make_interval(mins=>least(30,5*(failures+1))) END
+    WHERE dependency=p_dependency AND (NOT p_success OR failures>0);
+END $$;
+CREATE FUNCTION public.statistics_worker_health() RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public AS $$
+  WITH jobs AS (
+    SELECT *,revision<>published_revision OR scope_key='global_summary' AS needs_refresh FROM public.statistics_jobs
+  ) SELECT jsonb_build_object(
+    'pendingInputs',(SELECT count(*) FROM statistics_internal.pending),
+    'inputRetryAt',(SELECT retry_at FROM statistics_internal.read_backoff WHERE dependency='inputs'),
+    'characterRetryAt',(SELECT retry_at FROM statistics_internal.read_backoff WHERE dependency='characters'),
+    'overdue',count(*) FILTER (WHERE needs_refresh AND (computed_at IS NULL OR computed_at<now()-make_interval(mins=>2*refresh_minutes))),
+    'failed',count(*) FILTER (WHERE failure_count>0 AND needs_refresh),
+    'overdueFiles',(SELECT count(*) FROM public.file_import_jobs WHERE state IN ('queued','running','retry') AND updated_at<now()-interval '10 minutes'),
+    'expiredParts',(SELECT count(*) FROM public.file_import_jobs WHERE state='uploading' AND updated_at<now()-interval '35 minutes'),
+    'oldestPublicAt',min(computed_at) FILTER (WHERE scope_key NOT LIKE 'owner:%' AND needs_refresh)) FROM jobs;
+$$;
+REVOKE ALL ON FUNCTION public.statistics_worker_health(),public.note_statistics_read(text,boolean,text,uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.statistics_worker_health(),public.note_statistics_read(text,boolean,text,uuid) TO service_role;
+NOTIFY pgrst,'reload schema';
+COMMIT;
+-- <<< END MIGRATION: active/2026122007_statistics_recovery.sql
 

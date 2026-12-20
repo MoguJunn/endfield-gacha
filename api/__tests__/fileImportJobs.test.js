@@ -189,7 +189,8 @@ describe('file import worker', () => {
   });
   it.each([
     ['P0002', 'lease_lost'],
-    ['40001', 'failed'],
+    ['PT409', 'failed'],
+    ['40001', 'retry'],
     ['23514', 'failed'],
     ['55P03', 'retry'],
   ])('handles %s without advancing the batch', async (code, state) => {

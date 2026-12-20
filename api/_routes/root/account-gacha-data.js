@@ -1421,7 +1421,7 @@ async function handleUpdateAccountServerLabel(body, res, adminClient, userId) {
     p_region: region,
     p_merge: mergeGameUid,
   });
-  if (error?.code === '40001' || error?.code === '23505') {
+  if (error?.code === 'PT409' || error?.code === '23505') {
     return sendError(res, 409, '区服范围已变化或记录发生冲突，请刷新后核对', 'server_label_conflict');
   }
   if (error) throw error;
@@ -1430,6 +1430,7 @@ async function handleUpdateAccountServerLabel(body, res, adminClient, userId) {
     success: true,
     updated: data.updated,
     deletedDuplicates: data.deletedDuplicates,
+    unchanged: data.unchanged ?? 0,
     serverId,
     region,
     mergeGameUid,
@@ -1569,7 +1570,7 @@ async function handleSaveAccountGachaData(
       p_upload_id: fileImport ? body.uploadId : null,
       p_batch_no: fileImport ? body.batchNo : null,
     });
-    if (error?.code === '40001') return sendError(res, 409, '导入批次内容或对应目录已变化，请重新选择文件', 'file_import_batch_changed');
+    if (error?.code === 'PT409') return sendError(res, 409, '导入批次内容或对应目录已变化，请重新选择文件', 'file_import_batch_changed');
     if (error) throw error;
 
     return res.status(200).json({
@@ -1757,7 +1758,7 @@ async function handlePatchDetailedHistoryRecord(req, res, adminClient, userId) {
   if (updateError?.code === '23505') {
     return sendError(res, 409, '目标卡池中已经存在相同序号的记录，请检查卡池选择', 'history_record_duplicate');
   }
-  if (updateError?.code === '40001') {
+  if (updateError?.code === 'PT409') {
     return sendError(res, 409, '这条记录已在其他页面被修改，请刷新后重试', 'history_record_conflict');
   }
   if (updateError?.code === 'P0002') {

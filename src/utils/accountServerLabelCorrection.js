@@ -165,7 +165,7 @@ export async function updateAccountServerLabel({
     mergeGameUid,
   });
 
-  if (Number(result?.updated || 0) + Number(result?.deletedDuplicates || 0) <= 0) {
+  if (Number(result?.updated || 0) + Number(result?.deletedDuplicates || 0) + Number(result?.unchanged || 0) <= 0) {
     throw new Error('server_label_update_no_records');
   }
 

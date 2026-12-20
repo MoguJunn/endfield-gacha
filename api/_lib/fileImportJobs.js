@@ -60,7 +60,7 @@ export async function handleFileImportJobs({ db, userId, method, body, url, res 
     p_payload: payload,
   });
   if (error?.code === '23505') return fail(409, 'import_in_progress', '有其他导入尚未完成，请先查看工作台中的任务');
-  if (error?.code === '40001') return fail(409, 'file_import_batch_changed', '导入已结束或内容已变化，请重新选择文件');
+  if (error?.code === 'PT409') return fail(409, 'file_import_batch_changed', '导入已结束或内容已变化，请重新选择文件');
   if (error?.code === 'P0003') return fail(429, 'import_quota', '导入过于频繁，请稍后再试');
   if (error?.code === '23514') return fail(413, 'import_too_large', '导入数据过大，请按账号拆分文件');
   if (error) throw error;

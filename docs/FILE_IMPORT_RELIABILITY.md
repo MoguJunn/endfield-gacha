@@ -54,7 +54,7 @@ TXT 文件解析时会使用当前目录中的唯一同名卡池。云端按写�
 
 ## 部署与回退
 
-1. 在隔离数据库先执行 `node scripts/verify-supabase-baseline-smoke.mjs --audit-repair` 和带 `--upgrade` 的升级验证。已有数据库按顺序应用 `2026122001_bulk_file_history.sql` 和 `2026122002_file_import_jobs.sql`。前者替换批量保存函数，后者创建私有队列。完成后再更新站内接口，清空历史的接口也会检查队列。
+1. 在隔离数据库先执行 `node scripts/verify-supabase-baseline-smoke.mjs --audit-repair` 和带 `--upgrade` 的升级验证。已有库备份后按顺序应用 `2026122001` 至 `2026122004`。批量保存、私有队列和业务冲突应一起切换。`PT409` 让回执失效、内容变化和修订冲突直接返回 HTTP 409。真正的事务并发异常仍按短暂错误处理。官方导入跳过完全相同的重复更新，保留确认数量和签名证据。完成后再更新站内接口，清空历史的接口也会检查队列。统计恢复和监控见[分批更新与恢复](STATISTICS_RECOVERY.md)。
 2. 在仓库根目录运行 `node scripts/build-file-import-worker.mjs`，将 `.agent-tmp/file-import-worker.mjs` 作为 `/opt/endfield-file-import/worker.mjs` 安装。处理进程可在独立主机运行，须能访问同一 Supabase 主库的服务接口。`/etc/endfield/file-import.env` 只允许管理员读取，配置 `SUPABASE_URL`（服务地址）和 `SUPABASE_SECRET_KEY`（仅服务端使用的密钥）。
 3. 安装 `scripts/systemd/endfield-file-import.service` 后重新加载服务定义并启动。默认串行处理，容器上限为 0.75 个 CPU、1152 MiB 内存，Node 堆上限 768 MiB。`--once` 会执行清理并尝试领取一个真实任务，仅在隔离库或明确允许处理队列时使用。日志仅记录状态、耗时与分类错误。
 4. 确认服务能持续领取任务后，前端构建时设置 `VITE_FILE_IMPORT_JOBS=1`（开启后台导入）。未设置时保留前台保存。回退时先关闭新入口并重新构建，等待已接收任务处理完毕。保留处理进程负责清理，避免丢弃队列、删除回执或回滚已保存的明细。

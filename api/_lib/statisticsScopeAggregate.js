@@ -5,6 +5,7 @@ import { resolvePoolCapabilities } from '../../src/utils/poolCapabilities.js';
 import { getStatisticsGroup, getStatisticsGroupPools, normalizeStatisticsPool, statisticsMemberSignature } from '../../shared/statisticsScopes.js';
 import { prepareStatisticsContinuity } from '../../src/utils/statisticsContinuity.js';
 import { readStatisticsHistoryGaps } from './statisticsHistoryGaps.js';
+import { prepareBlockContinuity, readStatisticsBlocks } from './statisticsInputs.js';
 
 const PREPARED_CONTINUITY = Symbol('prepared-statistics-continuity');
 
@@ -16,6 +17,7 @@ function scopeMembers(pools, scope) {
 export function statisticsDatasetCoversScope(dataset, scope) {
   const covered = new Set(dataset.coveredPoolIds);
   const members = scopeMembers(dataset.pools, scope);
+  if (dataset.contributingPools && !members.every(pool => dataset.contributingPools.includes(pool.id))) return false;
   const required = members.some(pool => resolvePoolCapabilities(pool).entityType === 'character')
     ? dataset.contextPools.filter(pool => resolvePoolCapabilities(pool).entityType === 'character') : members;
   return members.length > 0 && required.every(pool => covered.has(pool.id));
@@ -153,7 +155,7 @@ function computeScopePayload({ pools, contextPools, directory, members, groupKey
 /** Complete context shared by previews and one worker run. The worker must
  * check the captured scope revision before reusing this data for a later job.
  * Raw rows stay in memory and are released when the worker process ends. */
-export async function readStatisticsPreviewDataset(db, { signal, scope, beforeRead, onProgress = () => {} } = {}) {
+export async function readStatisticsPreviewDataset(db, { signal, scope, beforeRead, blockCache, onProgress = () => {} } = {}) {
   const [{ data: visible, error: visibleError }, { data: catalog, error: catalogError }, { data: directory, error: directoryError }, { data: newest, error: newestError }] = await Promise.all([
     db.rpc('get_app_visible_pools').abortSignal(signal), db.from('pools').select('*').abortSignal(signal),
     db.from('characters').select('*').abortSignal(signal), db.from('history').select('id').order('id', { ascending: false }).limit(1).abortSignal(signal),
@@ -169,6 +171,14 @@ export async function readStatisticsPreviewDataset(db, { signal, scope, beforeRe
       ? contextPools.filter(pool => resolvePoolCapabilities(pool).entityType === 'character') : members;
   }
   const coveredPoolIds = selected.map(pool => pool.id);
+  if (blockCache) {
+    const contributingPools = scopeMembers(pools, scope).map(pool => pool.id);
+    const rows = await readStatisticsBlocks(db, { members: contributingPools, context: coveredPoolIds,
+      cache: blockCache, compact: compactHistoryReader(), beforeRead, onProgress, signal });
+    const exclusions = await readStatisticsHistoryGaps(db, { signal });
+    return { pools, contextPools, coveredPoolIds, contributingPools, directory, exclusions,
+      history: prepareBlockContinuity(rows, contextPools, exclusions), [PREPARED_CONTINUITY]: true };
+  }
   const history = await readRows(db, coveredPoolIds, newest?.[0]?.id, signal, () => true, { beforeRead, onProgress });
   const exclusions = await readStatisticsHistoryGaps(db, { signal });
   const trusted = prepareStatisticsContinuity({ history, pools: contextPools, exclusions }).history;

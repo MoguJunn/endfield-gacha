@@ -30,7 +30,7 @@ BEGIN
   BEGIN
     PERFORM public.stage_file_import_part(actor,upload,0,2,101,0,'different');
     RAISE EXCEPTION 'changed part accepted';
-  EXCEPTION WHEN serialization_failure THEN NULL; END;
+  EXCEPTION WHEN SQLSTATE 'PT409' THEN IF SQLERRM <> 'part_changed' THEN RAISE; END IF; END;
   PERFORM public.cancel_file_upload(other_actor,upload);
   PERFORM public.stage_file_import_part(actor,upload,1,2,101,0,'second');
   job := public.claim_file_import(lease);
@@ -85,7 +85,7 @@ BEGIN
   BEGIN
     PERFORM public.commit_file_import_batch(actor,upload,replacement,1,last_row);
     RAISE EXCEPTION 'continued after deletion';
-  EXCEPTION WHEN serialization_failure THEN NULL; END;
+  EXCEPTION WHEN SQLSTATE 'PT409' THEN IF SQLERRM <> 'history_changed' THEN RAISE; END IF; END;
   IF public.finish_file_import(actor,upload,replacement,'database_busy',true)<>'failed' THEN RAISE EXCEPTION 'deleted file retried'; END IF;
   upload := gen_random_uuid();
   PERFORM public.stage_file_import_part(actor,upload,0,2,1,0,'unfinished');

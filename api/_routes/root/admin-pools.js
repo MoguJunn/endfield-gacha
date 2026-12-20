@@ -831,7 +831,7 @@ export default async function adminPoolsHandler(req, res) {
     }
     await handleDelete(req, res, adminClient);
   } catch (error) {
-    if (error?.code === '40001' && error?.message?.includes('pool_catalog_edit_conflict')) {
+    if (error?.code === 'PT409' && error?.message?.includes('pool_catalog_edit_conflict')) {
       return sendError(res, 409, '卡池已被其他操作更新，请刷新后核对名单', 'pool_catalog_edit_conflict');
     }
     if (error?.code === 'P0002' && error?.message?.includes('pool_not_found')) {

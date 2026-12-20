@@ -454,6 +454,11 @@ async function loadPublicCacheHealth(adminClient, now = new Date()) {
       };
     }),
     section('analyticsHealth', () => loadPublicAnalyticsHealth(adminClient, { now })),
+    section('statisticsQueue', async () => {
+      const { data, error } = await adminClient.rpc('statistics_worker_health');
+      if (error || !Number.isInteger(data?.overdue)) throw new Error('统计队列状态读取失败');
+      return data;
+    }),
   ]);
 
   const failed = checks.filter(item => !item.ok);
@@ -461,9 +466,16 @@ async function loadPublicCacheHealth(adminClient, now = new Date()) {
   const analyticsHealth = byName.get('analyticsHealth')?.ok
     ? byName.get('analyticsHealth').value
     : null;
+  const statisticsQueue = byName.get('statisticsQueue')?.value;
+  const queueWarnings = [];
+  if (statisticsQueue?.overdue) queueWarnings.push(`${statisticsQueue.overdue} 项统计超过两个刷新周期仍未发布或缺少快照`);
+  if (statisticsQueue?.failed) queueWarnings.push(`${statisticsQueue.failed} 项统计失败后等待重试`);
+  if (statisticsQueue?.overdueFiles) queueWarnings.push(`${statisticsQueue.overdueFiles} 个文件导入任务超过十分钟没有进展`);
+  if (statisticsQueue?.expiredParts) queueWarnings.push(`${statisticsQueue.expiredParts} 个未传完的文件已超时，等待清理`);
 
   return {
-    ok: failed.length === 0 && analyticsHealth?.level !== 'warning',
+    ok: failed.length === 0 && analyticsHealth?.level !== 'warning' && !queueWarnings.length,
+    statisticsQueue, queueWarnings,
     epoch: byName.get('epoch')?.ok ? byName.get('epoch').value : null,
     analytics: analyticsHealth,
     aggregates: analyticsHealth ? [
@@ -499,6 +511,7 @@ async function loadPublicCacheHealth(adminClient, now = new Date()) {
     warnings: [
       ...failed.map(item => `${item.name}: ${item.error}`),
       ...(analyticsHealth?.warnings || []),
+      ...queueWarnings,
     ],
   };
 }
@@ -964,6 +977,13 @@ function buildWorkbenchActions(parts, generatedAt) {
     updatedAt: content.latestAt,
   });
 
+  if (publicCache.queueWarnings?.length) {
+    pushWorkbenchAction(actions, {
+      id: 'statistics-worker-stale', severity: 'warning', title: '统计或文件导入队列需要检查',
+      description: publicCache.queueWarnings.join('。'), count: publicCache.queueWarnings.length,
+      target: 'siteHealth', reason: 'statistics_worker_attention', updatedAt: publicCache.statisticsQueue?.oldestPublicAt,
+    });
+  }
   const publicAnalytics = publicCache.analytics || {};
   if (['notice', 'warning'].includes(publicAnalytics.level)) {
     pushWorkbenchAction(actions, {

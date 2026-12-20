@@ -85,7 +85,7 @@ BEGIN
   BEGIN
     PERFORM public.update_history_server_label_atomic(a,'merge-rollback','missing','','2','cn',false);
     RAISE EXCEPTION 'Stale original scope accepted';
-  EXCEPTION WHEN serialization_failure THEN NULL; END;
+  EXCEPTION WHEN SQLSTATE 'PT409' THEN IF SQLERRM <> 'history_server_scope_changed' THEN RAISE; END IF; END;
 
   receipt := public.update_history_server_label_atomic(a, 'game-a', '2', 'intl', '1', 'cn', true);
   IF receipt->>'deletedDuplicates' <> '1' OR (SELECT count(*) FROM public.history WHERE user_id = a AND game_uid = 'game-a') <> 2 THEN
@@ -95,7 +95,7 @@ BEGIN
   BEGIN
     PERFORM public.update_history_server_label_atomic(a, 'game-a', '2', 'intl', '1', 'cn', true);
     RAISE EXCEPTION 'The server merge accepted conflicting contents';
-  EXCEPTION WHEN serialization_failure THEN NULL;
+  EXCEPTION WHEN SQLSTATE 'PT409' THEN IF SQLERRM <> 'history_server_merge_record_conflict' THEN RAISE; END IF;
   END;
   IF (SELECT count(*) FROM public.history WHERE user_id = a AND game_uid = 'game-a') <> 3 THEN RAISE EXCEPTION 'Server merge removed history after conflict'; END IF;
 
@@ -111,7 +111,7 @@ BEGIN
   BEGIN
     PERFORM public.save_file_history_rows(b, jsonb_build_array((payload->0) || '{"record_id":"xlsx:second","seq_id":"xlsx:second"}'), second_upload, 1);
     RAISE EXCEPTION 'Replay returned a receipt for a deleted record';
-  EXCEPTION WHEN serialization_failure THEN NULL;
+  EXCEPTION WHEN SQLSTATE 'PT409' THEN IF SQLERRM <> 'file_import_batch_changed' THEN RAISE; END IF;
   END;
   IF jsonb_array_length(public.read_admin_user_history_pools(b)) <> 1 THEN RAISE EXCEPTION 'Admin pool lookup ignored participation'; END IF;
   PERFORM public.merge_ops_automation_schedule(b, '{"jobs":{"pool-schedule":{"enabled":false,"weekdays":[1]}},"note":"audit"}');
@@ -129,7 +129,7 @@ BEGIN
   BEGIN
     PERFORM public.delete_pool_catalog_checked('audit_shared', version - interval '1 second');
     RAISE EXCEPTION 'Stale catalog delete succeeded';
-  EXCEPTION WHEN serialization_failure THEN NULL;
+  EXCEPTION WHEN SQLSTATE 'PT409' THEN IF SQLERRM <> 'pool_catalog_edit_conflict' THEN RAISE; END IF;
   END;
   mixed := jsonb_build_array(
     (payload->0) || '{"record_id":"endgacha:unknown","seq_id":"endgacha:unknown","import_free_status_known":false,"game_uid":"mixed"}',

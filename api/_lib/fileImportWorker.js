@@ -22,9 +22,9 @@ async function checked(request) {
 export function classifyImportFailure(error) {
   const code = String(error?.code || '');
   if (code === 'P0002') return { code: 'lease_lost', retry: false };
-  if (code === '40001') return { code: 'history_changed', retry: false };
+  if (code === 'PT409') return { code: 'history_changed', retry: false };
   if (['22001', '22023', '23514'].includes(code)) return { code: 'invalid_file', retry: false };
-  if (['57014', '55P03', '40P01'].includes(code)) return { code: 'database_busy', retry: true };
+  if (['57014', '55P03', '40P01', '40001'].includes(code)) return { code: 'database_busy', retry: true };
   if (
     ['PGRST003', 'ECONNRESET', 'ETIMEDOUT', '08006'].includes(code) ||
     [0, 429, 502, 503, 504].includes(error?.status) ||

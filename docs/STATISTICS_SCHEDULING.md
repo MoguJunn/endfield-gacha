@@ -2,7 +2,7 @@
 
 统计快照随 v4.6.2（PR #37）发布。新环境与计算版本升级必须先完成数据库迁移、启动 Worker 并预热快照，再切换读端。统计口径见 [STATS_OBSERVATION_CONTRACT.md](STATS_OBSERVATION_CONTRACT.md)。
 
-本指南的统计快照版本为 `public-statistics-v6`，个人分析的独立 owner／scope 队列当前使用 schema 7。11 月 7 日的 `2026110700 / 0701 / 0704` 修复了综合概览的高星、中断和保障匹配成本，当时沿用既有定时器并恢复发布。 [个人分析 Worker](PERSONAL_ANALYSIS_WORKER.md) · [11 月 7 日生产记录](PRODUCTION_MIGRATIONS_20261107.md)
+本指南的统计快照版本为 `public-statistics-v6`，个人分析的独立 owner／scope 队列当前使用 schema 7。11 月 7 日的 `2026110700 / 0701 / 0704` 修复了综合概览的高星、中断和保障匹配成本，当时沿用既有定时器并恢复发布。分批输入、共享读取和失败恢复见[全服统计的分批更新与恢复](STATISTICS_RECOVERY.md)。 [个人分析 Worker](PERSONAL_ANALYSIS_WORKER.md) · [11 月 7 日生产记录](PRODUCTION_MIGRATIONS_20261107.md)
 
 ## 推荐运行方式
 
