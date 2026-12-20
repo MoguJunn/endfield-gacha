@@ -538,8 +538,10 @@ export function useDataExportImport({
         if (!canPublish()) return;
         showToast({
           type: 'error',
-          title: '导入失败',
-          message: error?.message || '文件解析错误，请确认导入文件格式。',
+          title: locale === 'en-US' ? 'Import failed' : '导入失败',
+          message: error?.code === 'simulator_export' && locale === 'en-US'
+            ? 'This file contains simulated pulls. You can’t import them into your real pull history.'
+            : error?.message || '文件解析错误，请确认导入文件格式。',
           source: 'import.fileParse',
           diagnostic: {
             phase: 'file_import_parse',

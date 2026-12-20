@@ -20,12 +20,13 @@ import './poolStatisticsWorkspace.css';
 
 const EMPTY_PRIVATE_DATA = { data: null, error: false, meta: null };
 
-// Keying the owner/source session prevents previously loaded private rows from surviving a user switch.
+// Public filters survive sign-in. Private results must unmount on every owner change.
 export default function PoolStatisticsWorkspace({ lockedDataSource = null, mobile = false, overview = null }) {
   const user = useAuthStore((state) => state.user);
   const [sourceChoice, setSourceChoice] = useState('global');
   const source = lockedDataSource || sourceChoice;
-  return <StatisticsSession key={`${user?.id || 'guest'}:${source}`} user={user} source={source} mobile={mobile}
+  const sessionKey = source === 'global' ? 'global' : `local:${user?.id || 'guest'}`;
+  return <StatisticsSession key={sessionKey} user={user} source={source} mobile={mobile}
     sourceLocked={Boolean(lockedDataSource)} onSourceChange={setSourceChoice} overview={overview} />;
 }
 

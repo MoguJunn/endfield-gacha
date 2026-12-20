@@ -679,7 +679,8 @@ const SimulatorToolbar = ({
                 <span className="truncate">{t('simulator.toolbar.export')}</span>
               </button>
 
-              <div className="absolute right-0 sm:left-0 top-full mt-1 w-48 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-50 rounded-md overflow-hidden">
+              <div className="absolute right-0 sm:left-0 top-full w-48 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow-lg opacity-0 invisible group-hover:opacity-100 group-hover:visible group-focus-within:opacity-100 group-focus-within:visible transition-all z-50 rounded-md overflow-hidden">
+                <p className="px-3 pt-2.5 pb-1 text-xs leading-5 text-slate-500 dark:text-zinc-400">{t('simulator.toolbar.exportNote')}</p>
                 <button
                   onClick={() => onExportData('json')}
                   className="w-full text-left px-3 py-2.5 text-xs text-slate-600 dark:text-zinc-300 hover:bg-slate-50 dark:hover:bg-zinc-800 transition-colors border-b border-zinc-100 dark:border-zinc-800/50"

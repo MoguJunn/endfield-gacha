@@ -300,6 +300,36 @@ describe('authFetchService', () => {
     expect(supabase.auth.signOut).not.toHaveBeenCalled();
   });
 
+  it('shares concurrent verification only for the same native session, without caching the result', async () => {
+    const session = (id, token) => ({ data: { session: { user: { id }, access_token: token } } });
+    supabase.auth.getSession.mockResolvedValueOnce(session('one', 'first'))
+      .mockResolvedValueOnce(session('one', 'first'))
+      .mockResolvedValueOnce(session('one', 'rotated'))
+      .mockResolvedValue(session('two', 'second'));
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    supabase.auth.getUser.mockImplementation(async token => {
+      await pending;
+      return { data: { user: { id: token === 'second' ? 'two' : 'one' } } };
+    });
+    const checks = Promise.all(Array.from({ length: 4 }, () => getValidatedSupabaseSession()));
+    await Promise.resolve();
+    release();
+    expect((await checks).map(result => result.user.id)).toEqual(['one', 'one', 'one', 'two']);
+    expect(supabase.auth.getUser.mock.calls.map(([token]) => token)).toEqual(['first', 'rotated', 'second']);
+    await getValidatedSupabaseSession();
+    expect(supabase.auth.getUser).toHaveBeenCalledTimes(4);
+  });
+
+  it('retries a failed shared check on the next request', async () => {
+    supabase.auth.getSession.mockResolvedValue({ data: { session: { access_token: 'native', user: { id: 'one' } } } });
+    supabase.auth.getUser.mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ data: { user: { id: 'one' } } });
+    const checks = await Promise.allSettled([getValidatedSupabaseSession(), getValidatedSupabaseSession()]);
+    expect(checks.map(result => result.status)).toEqual(['rejected', 'rejected']);
+    await expect(getValidatedSupabaseSession()).resolves.toMatchObject({ user: { id: 'one' } });
+    expect(supabase.auth.getUser).toHaveBeenCalledTimes(2);
+  });
+
   it('shares one native refresh across concurrent authentication requests', async () => {
     supabase.auth.getSession.mockResolvedValue({ data: { session: { access_token: 'expired', user: { id: 'user-1' } } } });
     supabase.auth.getUser.mockImplementation(async (token) => token === 'expired'
@@ -308,6 +338,7 @@ describe('authFetchService', () => {
     await expect(Promise.all([getValidatedSupabaseSession(), getValidatedSupabaseSession()]))
       .resolves.toEqual([expect.objectContaining({ access_token: 'fresh' }), expect.objectContaining({ access_token: 'fresh' })]);
     expect(supabase.auth.refreshSession).toHaveBeenCalledOnce();
+    expect(supabase.auth.getUser).toHaveBeenCalledTimes(2);
   });
 
   it.each(['validation', 'refresh'])('does not sign out on transient %s failure', async (step) => {

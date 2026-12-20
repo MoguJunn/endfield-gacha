@@ -2,6 +2,12 @@ import { unzipSync } from 'fflate';
 import { resolveRerunPoolIdentity } from '../../shared/officialRerunPools.js';
 import { normalizeHelperSummaryExport } from './rescueImport.js';
 
+const SIMULATOR_EXPORT_MARKER = 'endfield-gacha-simulator';
+
+function simulatorImportError() {
+  return Object.assign(new Error('模拟器导出不能作为真实抽卡记录导入。'), { code: 'simulator_export' });
+}
+
 function normalizeText(value) {
   return value === null || value === undefined ? '' : String(value).trim();
 }
@@ -454,8 +460,11 @@ function buildHelperCsvPayload(text) {
   if (headers.length === 0) {
     throw new Error('CSV 文件缺少表头');
   }
-
   const headerLookup = new Map(headers.map((header, index) => [header, index]));
+  const simulationColumns = ['isSimulated', 'isSimulator'].map(key => headerLookup.get(key)).filter(Number.isInteger);
+  if (headerLookup.has(SIMULATOR_EXPORT_MARKER) || rows.some(row => simulationColumns.some(index => parseCsvBoolean(row[index])))) {
+    throw simulatorImportError();
+  }
   const getValue = (row, ...keys) => {
     for (const key of keys) {
       const index = headerLookup.get(key);
@@ -591,17 +600,20 @@ export async function parseImportFileContent(content, options = {}) {
   }
 
   const text = stripBom(content);
-  // Wiki exports may be JSON in a .txt file, or have no extension at all.
-  if (text.trimStart().startsWith('{') || text.trimStart().startsWith('[')) return JSON.parse(text);
-  if (normalizedFileName.endsWith('.csv')) {
+  const trimmed = text.trimStart();
+  const looksLikeJson = trimmed.startsWith('{') || trimmed.startsWith('[');
+  if (!looksLikeJson && normalizedFileName.endsWith('.csv')) {
     return buildHelperCsvPayload(text);
   }
-
-  if (normalizedFileName.endsWith('.txt')) {
+  if (!looksLikeJson && normalizedFileName.endsWith('.txt')) {
     return parseEndgachaKwerTopTxt(text);
   }
-
-  return JSON.parse(text);
+  const payload = JSON.parse(text);
+  const records = Array.isArray(payload) ? payload : [payload];
+  if (records.some(row => row?.format === SIMULATOR_EXPORT_MARKER || row?.isSimulated === true || row?.isSimulator === true)) {
+    throw simulatorImportError();
+  }
+  return payload;
 }
 
 export default {

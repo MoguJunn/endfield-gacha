@@ -427,7 +427,9 @@ const PoolSelector = ({ onOpenImportWizard, onOpenExportOptions }) => {
           </div>
 
           {/* 统计 */}
-          <div className="text-xs text-slate-500 dark:text-zinc-400">{summaryLabel}</div>
+          <div className="text-xs text-slate-500 dark:text-zinc-400">
+            {summaryLabel} · {locale === 'en-US' ? 'Includes free 10-pulls' : '含免费十连'}
+          </div>
         </div>
       </div>
 

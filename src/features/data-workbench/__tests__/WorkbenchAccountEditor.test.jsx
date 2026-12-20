@@ -42,7 +42,9 @@ const entities = [
   { id: 'four-a', name: '四星甲', type: 'character', rarity: 4 },
 ];
 const props = { ownerId: 'owner', scope, pools, entities, currentPoolId: 'pool', onRefresh: vi.fn() };
-const render = view => renderView(view, { wrapper: I18nProvider });
+const render = (view, initialLocale = 'zh-CN') => renderView(view, {
+  wrapper: ({ children }) => <I18nProvider initialLocale={initialLocale}>{children}</I18nProvider>,
+});
 const detail = (extra = {}) => ({ entryId: crypto.randomUUID(), kind: 'detail', poolId: 'pool', timePrecision: 'second', reviewState: 'unreviewed',
   values: { entityId: 'char', timestamp: '2026-01-23T12:00:00Z', quantity: 1, drawMethod: 'normal' }, ...extra });
 const official = (extra = {}) => ({ id: 'official-1', gameUid: '123', serverScope: '1', poolId: 'pool', characterId: 'char', name: '测试角色', rarity: 6,
@@ -96,6 +98,15 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('workbench account workspace', () => {
+  it('uses English for the banner picker, totals and input chooser', async () => {
+    render(<WorkbenchAccountEditor {...props} />, 'en-US');
+    expect(await screen.findByRole('dialog', { name: 'Import or edit' })).toBeInTheDocument();
+    expect(screen.getByText('Select banner')).toBeInTheDocument();
+    expect(screen.getByText(/include free 10-pulls/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Xiaoheihe screenshot/ })).toBeInTheDocument();
+    expect(screen.queryByText('选择卡池')).not.toBeInTheDocument();
+  });
+
   it('opens screenshot import once the account and catalog are ready', async () => {
     const reading = deferred();
     service.loadWorkbenchContext.mockReturnValueOnce(reading.promise);
@@ -166,10 +177,23 @@ describe('workbench account workspace', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     await act(async () => context.resolve({ entries: [], history: [] }));
     expect(screen.getByRole('dialog', { name: '开始导入／修改' })).toBeInTheDocument();
-    expect(service.loadWorkbenchContext).toHaveBeenCalledWith(scope);
+    expect(service.loadWorkbenchContext).toHaveBeenCalledWith(scope, { expectedOwnerId: 'owner', signal: expect.any(AbortSignal) });
     expect(service.validateWorkbenchWorkspace).not.toHaveBeenCalled();
     expect(service.commitWorkbenchEntries).not.toHaveBeenCalled();
     expect(readWorkbenchSession('owner', scope).draft.entries).toEqual([]);
+  });
+
+  it('cancels the old account read and ignores late results after switching accounts', async () => {
+    const pending = deferred();
+    service.loadWorkbenchContext.mockReturnValueOnce(pending.promise);
+    const { rerender } = render(<WorkbenchAccountEditor key="one" {...props} />);
+    const { signal } = service.loadWorkbenchContext.mock.calls[0][1];
+    rerender(<WorkbenchAccountEditor key="two" {...props} ownerId="two" autoPromptEnabled={false} />);
+    expect(signal.aborted).toBe(true);
+    await loaded();
+    await act(async () => pending.resolve({ entries: [], history: [official()] }));
+    expect(screen.getByText('此卡池尚无记录')).toBeInTheDocument();
+    expect(screen.getByText(/含免费十连/)).toBeInTheDocument();
   });
 
   it('does not misreport a failed account read as an empty account and offers retry', async () => {

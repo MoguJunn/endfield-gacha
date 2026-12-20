@@ -1,13 +1,13 @@
 import React, { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowDownToLine, Check, Copy, MessageSquare, Users, UserRound } from 'lucide-react';
-import { useAuthStore, usePoolStore } from '../../stores';
+import { useAuthStore, usePersonalDataStore, usePoolStore } from '../../stores';
 import { useCloudSync, usePersonalGameAccounts } from '../../hooks';
 import { useSnapshotVersion } from '../../hooks/app/useSnapshotVersion.js';
 import { useI18n } from '../../i18n/index.js';
 import { ACCOUNT_RECOVERY_QQ_GROUP, ENGLISH_COMMUNITY_DISCORD_URL } from '../../constants/community.js';
 import { characterCache } from '../../utils/characterUtils.js';
-import { isGameAccountSelectionMatch, normalizeGameAccountServerId } from '../../utils/gameAccountMetadata.js';
+import { isGameAccountSelectionMatch, localizeGameAccountServerTag, normalizeGameAccountServerId } from '../../utils/gameAccountMetadata.js';
 import { isContributorDemoUser } from '../../dev/contributorDemoMode.js';
 import WorkbenchAccountEditor from './WorkbenchAccountEditor.jsx';
 import WorkbenchDialog from './WorkbenchDialog.jsx';
@@ -29,10 +29,15 @@ export default function DataWorkbenchPage(props) {
 function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 15000 }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const { isEnglish } = useI18n();
+  const { isEnglish, locale } = useI18n();
   const tt = (zh, en) => (isEnglish ? en : zh);
   const mobile = location.pathname.startsWith('/m/');
   const user = useAuthStore((state) => state.user);
+  const authResolved = useAuthStore((state) => state.authResolved);
+  const accountPhase = usePersonalDataStore(state => {
+    if (state.ownerId !== user?.id) return 'loading';
+    return state.hasSnapshot ? 'ready' : state.phase;
+  });
   const openAuthModal = useAuthStore((state) => state.openAuthModal);
   const allPools = usePoolStore((state) => state.pools);
   const currentPoolId = usePoolStore((state) => state.currentPoolId);
@@ -43,7 +48,7 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
   const [accountDialog, setAccountDialog] = useState(false);
   const [confirmedScope, setConfirmedScope] = useState(null);
   const [entities, setEntities] = useState([]);
-  const [catalogError, setCatalogError] = useState('');
+  const [catalogError, setCatalogError] = useState(false);
   const [rosterResult, setRosterResult] = useState(null);
   const [rosterRetry, setRosterRetry] = useState(0);
   const importMethod = new URLSearchParams(location.search).get('import');
@@ -62,8 +67,7 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
   const [groupCopyStatus, setGroupCopyStatus] = useState('');
   const { refreshPersonalData } = useCloudSync({ showToast: () => {} });
   const scopes = useMemo(
-    () =>
-      accounts
+    () => accountPhase !== 'ready' ? [] : accounts
         .map((account) => ({
           gameUid: String(account.gameUid || account.game_uid || ''),
           serverScope: String(
@@ -73,7 +77,7 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
           serverTag: account.serverTag,
         }))
         .filter((account) => account.gameUid && account.serverScope),
-    [accounts]
+    [accounts, accountPhase]
   );
   const choices = useMemo(() => {
     const available = [...scopes];
@@ -108,7 +112,9 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
   const pools = currentRoster?.pools || accountPools;
   const rosterError = currentRoster?.error || '';
   const catalogReady = Boolean(currentRoster?.pools?.length);
-  const accountDialogOpen = accountDialog || Boolean(requestedEntry && !source && !scope);
+  // 首次读取、重算和失败都不能证明用户没有账号。保留入口，直到当前用户的快照可用。
+  const waitingForAccounts = !scope && accountPhase !== 'ready';
+  const accountDialogOpen = accountDialog || Boolean(requestedEntry && !source && !scope && !waitingForAccounts);
   const canLoadCatalog = Boolean(user && !isContributorDemoUser(user));
   useEffect(() => {
     if (!canLoadCatalog) return undefined;
@@ -137,7 +143,7 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
         if (active) setEntities(characterCache.getAll());
       })
       .catch(() => {
-        if (active) setCatalogError('角色目录加载失败，请刷新后重试。草稿仍可保留。');
+        if (active) setCatalogError(true);
       });
     return () => {
       active = false;
@@ -165,7 +171,8 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
   const refresh = () => refreshPersonalData(user, { kind: 'mutation', reason: 'data_workbench_saved' });
   const confirmLeave = () =>
     !dirty ||
-    window.confirm('尚有待提交草稿或未保存修改。当前变化会按原账号和区服保留 24 小时。确定切换或离开吗？');
+    window.confirm(tt('尚有待提交草稿或未保存修改。当前变化会按原账号和区服保留 24 小时。确定切换或离开吗？',
+      'Unsaved changes will be kept for this account and server for 24 hours. Switch accounts or leave?'));
   const copyFeedbackGroup = async () => {
     try {
       await navigator.clipboard.writeText(ACCOUNT_RECOVERY_QQ_GROUP);
@@ -177,19 +184,19 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
   const accountHeader = <div className="wb-account-bar">
     <label className="wb-account-label">
       <span className="wb-account-icon"><UserRound size={19} /></span>
-      <span className="wb-account-caption">游戏账号与区服</span>
-      <select className="wb-account-select" aria-label="补录所属账号与区服" value={selectedKey} onChange={event => {
+      <span className="wb-account-caption">{tt('游戏账号与区服', 'Game account and server')}</span>
+      <select className="wb-account-select" aria-label={tt('补录所属账号与区服', 'Account and server for these records')} value={selectedKey} onChange={event => {
         if (event.target.value === 'new') { setAccountDialog(true); return; }
         if (!confirmLeave()) return;
         setDirty(false); setAccountChoice(event.target.value);
         const next = choices.find(account => account.key === event.target.value);
         setConfirmedScope(next ? { gameUid: next.gameUid, serverScope: next.serverScope } : null);
       }}>
-        {choices.map(account => <option key={account.key} value={account.key}>{account.name} · {account.gameUid} · {account.serverTag || account.serverScope}</option>)}
-        <option value="new">填写尚无记录的账号</option>
+        {choices.map(account => <option key={account.key} value={account.key}>{account.name} · {account.gameUid} · {localizeGameAccountServerTag(account.serverTag, locale) || account.serverScope}</option>)}
+        <option value="new">{tt('填写尚无记录的账号', 'Enter an account with no records')}</option>
       </select>
     </label>
-    <button className="wb-text-button" onClick={() => setAccountDialog(true)}>＋ 添加账号</button>
+    <button className="wb-text-button" onClick={() => setAccountDialog(true)}>＋ {tt('添加账号', 'Add account')}</button>
   </div>;
   return (
     <div
@@ -230,7 +237,7 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
         {tt('手动修改和已保存的补录会展示在你的个人分析中；资料缺失的数量、出率和保底保留为未知。发生手动添加或修改的账号、区服、卡池整池不参与全服统计。跨池修改排除原池和目标池；删除、重新导入或撤回不会恢复全服统计资格。',
           'Manual edits and saved supplements appear in your personal analysis. Missing counts, rates and pity remain unknown. The affected game account, server and banner are excluded from community statistics. Moving a record excludes both banners; deleting, reimporting or reverting does not restore community eligibility.')}
       </p>
-      {!user ? (
+      {!user && !authResolved ? <p role="status">{tt('正在确认登录状态…', 'Checking sign-in status…')}</p> : !user ? (
         <section className="wb-surface p-6">
           <p>{tt('登录后可按账号保存草稿及补录。', 'Sign in to save drafts and supplements to your account.')}</p>
           <button className={button} onClick={() => openAuthModal()}>
@@ -238,15 +245,23 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
           </button>
         </section>
       ) : isContributorDemoUser(user) ? (
-        <p className="border p-4">演示账号不写入个人补录，请登录自己的账号使用。</p>
+        <p className="border p-4">{tt('演示账号不写入个人补录，请登录自己的账号使用。', 'Sign in with your own account to add records. The demo account cannot save them.')}</p>
       ) : (
         <section id="manual-workbench" className="wb-manual">
-          {!scope && accountHeader}
-          {selectedKey === 'new' && !scope && <div className="wb-surface p-6"><p>先选择补录所属的游戏账号与区服。</p><button className="wb-button wb-button--primary" onClick={() => setAccountDialog(true)}>填写账号</button></div>}
+          {waitingForAccounts && <div className="wb-surface p-6">
+            {accountPhase === 'error' ? <p role="alert">{tt('游戏账号读取失败，请重试。', 'Could not load your game accounts. Please retry.')}</p>
+              : <p role="status">{accountPhase === 'building'
+                ? tt('正在准备账号数据，稍后可重新检查。', 'Your account data is being prepared. Check again shortly.')
+                : tt('正在读取游戏账号与区服…', 'Loading game accounts and servers…')}</p>}
+            {['building', 'error'].includes(accountPhase) && <button className="wb-button" onClick={() => refreshPersonalData(user, { kind: 'explicit', reason: 'workbench_accounts_retry' })}>{tt('重试', 'Retry')}</button>}
+          </div>}
+          {!scope && !waitingForAccounts && <>{accountHeader}
+            <div className="wb-surface p-6"><p>{tt('先选择补录所属的游戏账号与区服。', 'Select the game account and server for these records.')}</p><button className="wb-button wb-button--primary" onClick={() => setAccountDialog(true)}>{tt('填写账号', 'Enter account')}</button></div>
+          </>}
           {accountDialogOpen && (
-            <WorkbenchDialog title="添加游戏账号" onClose={cancelAccountDialog} description="补录和草稿会按账号、区服分别保存。"
+            <WorkbenchDialog title={tt('添加游戏账号', 'Add game account')} onClose={cancelAccountDialog} description={tt('补录和草稿会按账号、区服分别保存。', 'Records and drafts are saved separately for each account and server.')}
               footer={<>
-                <button className="wb-button" onClick={cancelAccountDialog}>取消</button>
+                <button className="wb-button" onClick={cancelAccountDialog}>{tt('取消', 'Cancel')}</button>
                 <button className="wb-button wb-button--primary" disabled={!newScope.gameUid.trim() || !newScope.serverScope.trim()}
                   onClick={() => {
                     if (!confirmLeave()) return;
@@ -255,11 +270,11 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
                     setAccountChoice(JSON.stringify([next.gameUid, next.serverScope]));
                     setDirty(false);
                     setAccountDialog(false);
-                  }}>确认账号与区服</button>
+                  }}>{tt('确认账号与区服', 'Confirm account and server')}</button>
               </>}>
             <div className="wb-new-account wb-field-grid">
               <label className="text-sm">
-                游戏 UID
+                {tt('游戏 UID', 'Game UID')}
                 <input
                   className="wb-input"
                   maxLength={160}
@@ -270,7 +285,7 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
                 />
               </label>
               <label className="text-sm">
-                区服
+                {tt('区服', 'Server')}
                 <select
                   className="wb-input"
                   value={newScope.serverScope}
@@ -278,19 +293,19 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
                     setNewScope((previous) => ({ ...previous, serverScope: event.target.value }));
                   }}
                 >
-                  <option value="">请选择</option>
-                  <option value="1">国服 · 官方</option>
-                  <option value="bilibili">国服 · 哔哩哔哩</option>
-                  <option value="2">国际服 · 亚洲</option>
-                  <option value="3">国际服 · 欧美</option>
+                  <option value="">{tt('请选择', 'Select a server')}</option>
+                  <option value="1">{tt('国服 · 官方', 'CN · Official')}</option>
+                  <option value="bilibili">{tt('国服 · 哔哩哔哩', 'CN · Bilibili')}</option>
+                  <option value="2">{tt('国际服 · 亚洲', 'Global · Asia')}</option>
+                  <option value="3">{tt('国际服 · 欧美', 'Global · Americas / Europe')}</option>
                 </select>
               </label>
             </div>
             </WorkbenchDialog>
           )}
-          {catalogError && <p role="alert">{catalogError}</p>}
-          {rosterError ? <div className="wb-notice" role="alert">{rosterError}<button className="wb-button" onClick={() => setRosterRetry(value => value + 1)}>重新读取卡池名单</button></div>
-            : !catalogReady && <p role="status">正在读取完整卡池名单…</p>}
+          {catalogError && <p role="alert">{tt('角色目录加载失败，请刷新后重试。草稿仍可保留。', 'Could not load the character catalog. Refresh to retry. Your draft is kept.')}</p>}
+          {rosterError ? <div className="wb-notice" role="alert">{tt(rosterError, 'Could not load banner rosters.')}<button className="wb-button" onClick={() => setRosterRetry(value => value + 1)}>{tt('重新读取卡池名单', 'Retry loading rosters')}</button></div>
+            : !catalogReady && <p role="status">{tt('正在读取完整卡池名单…', 'Loading banner rosters…')}</p>}
           {scope && (
             <WorkbenchAccountEditor
               key={JSON.stringify([user.id, scope.gameUid, scope.serverScope])}
@@ -311,8 +326,9 @@ function DataWorkbenchContent({ onOpenFileImport, questionnaireReadDelayMs = 150
           )}
         </section>
       )}
-      <Suspense fallback={<p role="status">正在加载导入模块…</p>}>
-        {source === 'choose' && <ImportMethodDialog onClose={() => changeSource('')} onOfficial={() => { setStartRequest(''); changeSource('official'); }}
+      <Suspense fallback={<p role="status">{tt('正在加载导入模块…', 'Loading import tools…')}</p>}>
+        {/* 身份恢复会按账号重建工作台，完成前不接收无法跨账号保留的文件。 */}
+        {source === 'choose' && (authResolved || user) && <ImportMethodDialog onClose={() => changeSource('')} onOfficial={() => { setStartRequest(''); changeSource('official'); }}
           onFile={fileImport} onManual={() => startWorkbench('manual')} onScreenshot={() => startWorkbench('screenshot')} />}
         {source === 'official' && (
           <ImportManager

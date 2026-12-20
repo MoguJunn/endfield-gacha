@@ -91,6 +91,22 @@ function importOptions() {
   return { existingPools: [morningStarPool], characters: catalogCharacters };
 }
 
+describe('simulator record isolation', () => {
+  it.each([
+    ['simulator.json', '{"format":"endfield-gacha-simulator","histories":{}}'],
+    ['simulation.txt', '[{"poolId":"limited","name":"Operator","isSimulated":true}]'],
+    ['simulator.csv', 'endfield-gacha-simulator,isSimulated,poolId,name,rarity\nendfield-gacha-simulator,true,limited,Operator,6'],
+  ])('rejects marked simulation exports from %s', async (fileName, content) => {
+    await expect(parseImportFileContent(content, { fileName })).rejects.toThrow('模拟器导出');
+  });
+
+  it('allows real CSV exports that explicitly mark rows as not simulated', async () => {
+    const content = 'isSimulated,poolId,name,rarity\nfalse,limited,Operator,6';
+    const result = await parseImportFileContent(content, { fileName: 'history.csv' });
+    expect(result.records).toMatchObject([{ poolId: 'limited', charName: 'Operator', rarity: '6' }]);
+  });
+});
+
 describe('data import Excel parser', () => {
   it('keeps 0.8.0 character and weapon reruns and resolves the role ID after a numeric nickname suffix', async () => {
     const headers = ['时间', '名称', '星级', '卡池名', '卡池 ID', '是否 NEW', '是否为加急招募', 'seqId'];

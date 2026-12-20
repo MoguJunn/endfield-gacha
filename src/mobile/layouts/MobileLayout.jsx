@@ -111,14 +111,8 @@ function MobileLayout({ onOAuthSessionSynced, onRetryPersonalData }) {
                 </PersonalDataBoundary>
               )}
             />
-            <Route
-              path="stats"
-              element={(
-                <PersonalDataBoundary user={user} onRetry={onRetryPersonalData}>
-                  <MobileStatsView />
-                </PersonalDataBoundary>
-              )}
-            />
+            {/* 全服统计独立于个人分析快照，切到个人数据时由统计工作区按账号读取。 */}
+            <Route path="stats" element={<MobileStatsView />} />
             <Route path="summary" element={<Navigate to={getMobilePathForTab('overview')} replace />} />
             <Route path="dashboard" element={<Navigate to={getMobilePathForTab('details')} replace />} />
             <Route path="simulator" element={<MobileSimulatorView />} />

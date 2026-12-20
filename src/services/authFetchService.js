@@ -6,19 +6,11 @@ import {
 } from './siteSessionService.js';
 import { isContributorDemoModeEnabled } from '../dev/contributorDemoMode.js';
 
-let pendingNativeSessionRefresh = null;
+let pendingNativeVerification = null;
 
 function isInvalidSessionError(error) {
   return [400, 401, 403].includes(error?.status)
     || ['bad_jwt', 'session_not_found', 'refresh_token_not_found', 'refresh_token_already_used'].includes(error?.code);
-}
-
-async function refreshNativeSession() {
-  if (!pendingNativeSessionRefresh) {
-    pendingNativeSessionRefresh = supabase.auth.refreshSession()
-      .finally(() => { pendingNativeSessionRefresh = null; });
-  }
-  return pendingNativeSessionRefresh;
 }
 
 async function clearInvalidSupabaseSession() {
@@ -96,10 +88,24 @@ export async function getValidatedSupabaseSession() {
     return null;
   }
 
+  // 只合并当前身份、当前令牌正在进行的校验。完成后立即释放，下一次仍向服务端确认。
+  if (pendingNativeVerification?.userId === sessionUserId && pendingNativeVerification.token === accessToken) {
+    return pendingNativeVerification.promise;
+  }
+  const promise = verifyNativeSession(nativeSession, sessionUserId, accessToken);
+  pendingNativeVerification = { userId: sessionUserId, token: accessToken, promise };
+  try {
+    return await promise;
+  } finally {
+    if (pendingNativeVerification?.promise === promise) pendingNativeVerification = null;
+  }
+}
+
+async function verifyNativeSession(nativeSession, sessionUserId, accessToken) {
   let session = nativeSession;
   let userResult = await supabase.auth.getUser(accessToken);
   if (userResult?.error && isInvalidSessionError(userResult.error)) {
-    const refreshed = await refreshNativeSession();
+    const refreshed = await supabase.auth.refreshSession();
     if (refreshed?.error && !isInvalidSessionError(refreshed.error)) throw refreshed.error;
     session = refreshed?.data?.session;
     if (refreshed?.error || !session?.access_token || session.user?.id !== sessionUserId) {

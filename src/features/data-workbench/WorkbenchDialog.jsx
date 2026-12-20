@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
+import { getAppLocale } from '../../i18n/index.js';
 
 export default function WorkbenchDialog({ title, description, onClose, busy = false, children, footer }) {
   const ref = useRef(null);
@@ -26,7 +27,7 @@ export default function WorkbenchDialog({ title, description, onClose, busy = fa
         <div><span className="wb-eyebrow">ENDFIELD // DATA WORKBENCH</span><h2 id={titleId}>{title}</h2>
           {description && <p id={descriptionId}>{description}</p>}
         </div>
-        <button type="button" className="wb-icon-button" disabled={busy} aria-label="关闭弹窗" onClick={onClose}><X size={21} /></button>
+        <button type="button" className="wb-icon-button" disabled={busy} aria-label={getAppLocale() === 'en-US' ? 'Close dialog' : '关闭弹窗'} onClick={onClose}><X size={21} /></button>
       </header>
       <div className="wb-dialog-content">{children}</div>
       {footer && <footer className="wb-dialog-footer">{footer}</footer>}

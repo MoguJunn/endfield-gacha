@@ -1,4 +1,4 @@
-import { getSupabaseAccessToken } from './authFetchService.js';
+import { getSameOriginAuthHeaders, getSupabaseAccessToken } from './authFetchService.js';
 import { fetchJsonWithTimeout } from './supabaseRequest.js';
 
 const ENDPOINT = '/api/data-workbench';
@@ -19,11 +19,15 @@ export function normalizeWorkbenchRecord(record = {}) {
 
 async function request(method, payload, query = '', { expectedOwnerId, signal } = {}) {
   signal?.throwIfAborted();
-  const token = await getSupabaseAccessToken({
+  const authOptions = {
     syncSiteSession: false,
     useSiteSessionCache: true,
     allowSiteSessionToken: false,
-  }).catch(() => null);
+  };
+  // 带账号校验的同源读取可沿用站内会话，服务端同时核对 expectedOwnerId。
+  const token = method === 'GET' && expectedOwnerId
+    ? await getSameOriginAuthHeaders({}, authOptions).then(result => result.accessToken).catch(() => null)
+    : await getSupabaseAccessToken(authOptions).catch(() => null);
   signal?.throwIfAborted();
   const params = new URLSearchParams(query);
   if (expectedOwnerId) params.set('expectedOwnerId', expectedOwnerId);

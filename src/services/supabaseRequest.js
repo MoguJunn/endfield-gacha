@@ -129,6 +129,7 @@ export async function fetchWithTimeout(input, init = {}, {
   let lastError = null;
 
   for (let attempt = 0; attempt <= retries; attempt += 1) {
+    init.signal?.throwIfAborted();
     const abortController = new AbortController();
     const timeoutId = globalThis.setTimeout(() => abortController.abort(), timeoutMs);
 
@@ -136,10 +137,12 @@ export async function fetchWithTimeout(input, init = {}, {
       // eslint-disable-next-line no-await-in-loop -- retry loop needs per-attempt timeout/abort handling
       const response = await fetch(input, {
         ...init,
-        signal: abortController.signal,
+        signal: init.signal ? AbortSignal.any([init.signal, abortController.signal]) : abortController.signal,
       });
       return response;
     } catch (error) {
+      // 页面已离开或账号已切换时，取消优先于超时重试。
+      init.signal?.throwIfAborted();
       lastError = error?.name === 'AbortError'
         ? createClientTimeoutError(label, timeoutMs)
         : error;
@@ -161,6 +164,7 @@ export async function fetchWithTimeout(input, init = {}, {
 export async function fetchJsonWithTimeout(input, init = {}, options = {}) {
   const response = await fetchWithTimeout(input, init, options);
   const data = await response.json().catch(() => null);
+  init.signal?.throwIfAborted();
   return { response, data };
 }
 

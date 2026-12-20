@@ -233,7 +233,7 @@ export default function MobileOverviewView() {
         </div>
       </section>
 
-      <section className="mb-4 grid grid-cols-2 gap-3" aria-label={t('nav.overview')}>
+      <section className="mb-4 grid grid-cols-2 gap-x-3 gap-y-1.5" aria-label={t('nav.overview')}>
         <div className="mobile-ux-card relative overflow-hidden p-4">
           <Layers
             className="absolute -bottom-4 -right-4 h-20 w-20 text-slate-200/50 dark:text-zinc-800/50"
@@ -257,6 +257,11 @@ export default function MobileOverviewView() {
             <div className="mt-1 font-mono text-3xl font-black text-amber-600 dark:text-ef-yellow">{totalSixStars}</div>
           </div>
         </div>
+        <p className="col-span-2 text-xs leading-5 text-slate-500 dark:text-zinc-400">
+          {locale === 'en-US'
+            ? 'Both totals exclude free 10-pulls. The banner list and import workspace include them.'
+            : '总抽数和六星数均不含免费十连。选池列表和补录工作台包含免费十连。'}
+        </p>
       </section>
 
       <section className="mb-6" aria-label={locale === 'en-US' ? 'Personal luck and highlights' : '个人手气与高光'}>

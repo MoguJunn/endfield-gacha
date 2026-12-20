@@ -1,8 +1,11 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown, Search, Check } from 'lucide-react';
+import { getAppLocale } from '../../i18n/index.js';
 import { entitySelectGroups, poolSelectGroups } from './workbenchCatalog.js';
 
-export default function WorkbenchCatalogSelect({ value = '', onChange, groups = [], label, placeholder = '请选择', disabled = false, emptyText = '没有可选项目' }) {
+export default function WorkbenchCatalogSelect({ value = '', onChange, groups = [], label, placeholder, disabled = false, emptyText }) {
+  const english = getAppLocale() === 'en-US';
+  const prompt = placeholder ?? (english ? 'Select an option' : '请选择');
   const id = useId();
   const trigger = useRef(null); const popover = useRef(null); const search = useRef(null);
   const [open, setOpen] = useState(false); const [query, setQuery] = useState(''); const [closed, setClosed] = useState({});
@@ -32,7 +35,7 @@ export default function WorkbenchCatalogSelect({ value = '', onChange, groups = 
   return <span className="wb-catalog-select">
     <button type="button" ref={trigger} className="wb-input wb-catalog-trigger" role="combobox" aria-label={label} aria-expanded={open} aria-controls={id} aria-haspopup="listbox" disabled={disabled}
       onClick={() => { setQuery(''); setOpen(!open); }} onKeyDown={event => { if (event.key === 'ArrowDown') { event.preventDefault(); setOpen(true); } }}>
-      <span className={!selected ? 'wb-catalog-placeholder' : ''}>{selected?.label || (value ? '原项目不在本池名单，请重新选择' : placeholder)}</span><ChevronDown size={15} />
+      <span className={!selected ? 'wb-catalog-placeholder' : ''}>{selected?.label || (value ? (english ? 'Item unavailable for this banner. Select another.' : '原项目不在本池名单，请重新选择') : prompt)}</span><ChevronDown size={15} />
     </button>
     {open && <div ref={popover} id={id} popover="manual" className="wb-catalog-popover" onKeyDown={event => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setOpen(false); trigger.current.focus(); }
@@ -41,16 +44,16 @@ export default function WorkbenchCatalogSelect({ value = '', onChange, groups = 
         const index = options.indexOf(document.activeElement); options[(index + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length]?.focus();
       }
     }}>
-      <div className="wb-catalog-search"><Search size={14} /><input ref={search} type="search" aria-label={`搜索${label}`} placeholder="搜索名称" value={query} onChange={event => setQuery(event.target.value)} /></div>
+      <div className="wb-catalog-search"><Search size={14} /><input ref={search} type="search" aria-label={english ? `Search ${label}` : `搜索${label}`} placeholder={english ? 'Search by name' : '搜索名称'} value={query} onChange={event => setQuery(event.target.value)} /></div>
       <div role="listbox" aria-label={label} className="wb-catalog-options">
-        <button type="button" role="option" aria-selected={!value} className="wb-catalog-option" onClick={() => choose({ value: '' })}>{placeholder}</button>
+        <button type="button" role="option" aria-selected={!value} className="wb-catalog-option" onClick={() => choose({ value: '' })}>{prompt}</button>
         {filtered.map(group => <div key={group.id} role="group" aria-label={group.label}>
           <button type="button" className="wb-catalog-group" aria-expanded={needle ? true : !closed[group.id]} onClick={() => setClosed(old => ({ ...old, [group.id]: !old[group.id] }))}>{group.label}<span>{group.options.length}<ChevronDown size={13} className={closed[group.id] && !needle ? 'is-closed' : ''} /></span></button>
           {(needle || !closed[group.id]) && group.options.map(option => <button key={option.value} type="button" role="option" disabled={option.disabled} aria-disabled={option.disabled || undefined} aria-selected={option.value === String(value)} className="wb-catalog-option" onClick={() => choose(option)}>
             {option.avatar && <img src={option.avatar} alt="" loading="lazy" />}<span>{option.label}{option.detail && <small>{option.detail}</small>}</span>{option.value === String(value) && <Check size={14} />}
           </button>)}
         </div>)}
-        {!filtered.length && <p className="wb-catalog-empty">{emptyText}</p>}
+        {!filtered.length && <p className="wb-catalog-empty">{emptyText ?? (english ? 'No matching items' : '没有可选项目')}</p>}
       </div>
     </div>}
   </span>;

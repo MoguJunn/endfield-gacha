@@ -44,6 +44,29 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('real statistics workspace', () => {
+  it.each([false, true])('keeps public scope and tab when the account finishes loading (mobile=%s)', async mobile => {
+    fetch.mockImplementation(async url => {
+      const params = new URL(url, 'https://example.test').searchParams;
+      if (params.get('type') === 'pool_observations') {
+        const poolId = params.get('poolId');
+        return response({ observations: buildStoredPoolObservations({ history: [], poolId }), meta: {} });
+      }
+      return response({ pools: [{ id: 'p', name: '小刻', type: 'limited' }, { id: 'q', name: '绯红瑰宝', type: 'extra', extra_subtype: 'reconstruction' }] });
+    });
+    const workspace = () => <PoolStatisticsWorkspace mobile={mobile} lockedDataSource="global" overview={() => <div>overview</div>} />;
+    const view = render(workspace());
+    if (mobile) fireEvent.click(screen.getByText('展开', { selector: 'button.ex-sidebar-toggle' }));
+    fireEvent.click(await screen.findByRole('button', { name: '绯红瑰宝' }));
+    await waitFor(() => expect(screen.getByTestId('chart-source')).toHaveTextContent('q:0'));
+    state.user = { id: 'owner' };
+    view.rerender(workspace());
+    expect(screen.getByTestId('chart-source')).toHaveTextContent('q:0');
+    fireEvent.click(screen.getByRole('button', { name: /概览与图鉴/ }));
+    state.user = null;
+    view.rerender(workspace());
+    expect(screen.getByText('overview')).toBeInTheDocument();
+  });
+
   it('does not load private history for a signed-out user', async () => {
     render(<PoolStatisticsWorkspace lockedDataSource="local" />);
     expect(screen.getByText('登录后读取你已保存的账号与抽卡记录。')).toBeTruthy();
@@ -135,7 +158,7 @@ describe('real statistics workspace', () => {
       if (params.get('type') === 'pool_counts') return response({ counts: { p: 1, q: 2 } });
       return response({ pools: [{ id: 'p', name: '卡池 P', type: 'limited', up_character: 'A' }, { id: 'q', name: '卡池 Q', type: 'limited' }] });
     });
-    render(<PoolStatisticsWorkspace lockedDataSource="global" />);
+    const view = render(<PoolStatisticsWorkspace lockedDataSource="global" />);
     await screen.findByTestId('observation-total');
     expect(screen.getByTestId('legacy-regularTotal').textContent).toBe('40');
     const groupButton = screen.getByRole('button', { name: '全部限定角色' });
@@ -151,6 +174,9 @@ describe('real statistics workspace', () => {
     expect(groupButton.getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByRole('button', { name: '卡池 P' }).getAttribute('aria-pressed')).toBe('false');
     await waitFor(() => expect(resolveGroup).toBeTypeOf('function'));
+    state.user = { id: 'owner' };
+    view.rerender(<PoolStatisticsWorkspace lockedDataSource="global" />);
+    expect(screen.getByRole('button', { name: '全部限定角色' })).toHaveAttribute('aria-pressed', 'true');
     await act(async () => resolveGroup(response({ observations: { ...observations, scopeKind: 'group', groupKey: 'limited', total: 3,
       members: [{ id: 'p', name: '卡池 P', total: 1 }, { id: 'q', name: '卡池 Q', total: 2 }] }, legacy: legacy(120), memberIds: ['p', 'q'], memberSignature: 'p,q', meta: {} })));
     expect(screen.getByTestId('chart-source').textContent).toBe('limited:3');

@@ -2,6 +2,7 @@ import React from 'react';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import WorkbenchScreenshotImport from '../../WorkbenchScreenshotImport.jsx';
+import { STORAGE_KEYS } from '../../../../utils/storageUtils.js';
 import { barTokens, bounds, entities, pools, token } from './tokens.fixture.js';
 
 const mocks = vi.hoisted(() => ({ recognize: vi.fn(), cancel: vi.fn(), dispose: vi.fn(), hints: [] }));
@@ -10,6 +11,7 @@ vi.mock('../visualCandidates.js', () => ({ addVisualCandidates: async result => 
 
 beforeEach(() => {
   vi.clearAllMocks();
+  localStorage.setItem(STORAGE_KEYS.APP_LOCALE_MODE, 'zh-CN');
   mocks.hints = [];
   HTMLDialogElement.prototype.showModal = vi.fn(function () { this.setAttribute('open', ''); });
   HTMLDialogElement.prototype.close = vi.fn(function () { this.removeAttribute('open'); });
@@ -19,7 +21,7 @@ beforeEach(() => {
   });
   mocks.recognize.mockResolvedValue({ tokens: barTokens(), diagnostics: { ...bounds, failedTiles: [] } });
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { localStorage.removeItem(STORAGE_KEYS.APP_LOCALE_MODE); cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 const upload = () => fireEvent.change(screen.getByLabelText('选择小黑盒截图'), { target: { files: [new File(['fixture'], 'screenshot.png', { type: 'image/png' })] } });
 const mount = ({ catalog = pools, selectedPoolId = 'limited-1' } = {}) => {
   const onApply = vi.fn(); const onClose = vi.fn();
@@ -28,6 +30,17 @@ const mount = ({ catalog = pools, selectedPoolId = 'limited-1' } = {}) => {
 };
 
 describe('截图导入人工确认交互', () => {
+  it('英文模式下可以从截图入口选择卡池类型并取消', () => {
+    localStorage.setItem(STORAGE_KEYS.APP_LOCALE_MODE, 'en-US');
+    const { onClose } = mount();
+    expect(screen.getByLabelText('Choose Xiaoheihe screenshot')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('combobox', { name: 'Banner type in the screenshot' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Weapons' }));
+    expect(screen.getByRole('combobox')).toHaveTextContent('Weapons');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it('新手池未识别时可搜索启程寻访、手动选六星并加入待审草稿', async () => {
     const beginner = { id: 'beginner', name: '启程寻访', type: 'standard', rosterEntityIds: ['char-6', 'char-5'] };
     mocks.recognize.mockResolvedValue({ tokens: [token('40抽', 180, 250)], diagnostics: { ...bounds, failedTiles: [] } });

@@ -326,7 +326,7 @@ export default function MobilePoolRailSelector() {
 
   return (
     <div className="space-y-1.5 overflow-visible">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <div className="flex items-center gap-2">
           {user ? (
             <button
@@ -360,12 +360,13 @@ export default function MobilePoolRailSelector() {
             </button>
           ) : null}
         </div>
-        <div className="text-[10px] font-mono text-slate-500 dark:text-zinc-500">
+        <div className="ml-auto text-right text-[10px] font-mono text-slate-500 dark:text-zinc-500">
           <span className="text-slate-900 dark:text-white">{formatNumber(visiblePoolCount)}</span>
           {visiblePoolCount !== pools.length ? <span>/{formatNumber(pools.length)}</span> : null}
           <span> {t('pool.selector.poolCountShort', {}, '池')} / </span>
           <span className="text-slate-900 dark:text-white">{formatNumber(totalPulls)}</span>
           <span> {t('dashboard.unit.pull')}</span>
+          <span className="block font-sans">{locale === 'en-US' ? 'Includes free 10-pulls' : '含免费十连'}</span>
         </div>
       </div>
 

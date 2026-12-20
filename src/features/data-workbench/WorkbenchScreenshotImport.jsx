@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ImagePlus, Plus, ScanLine, X } from 'lucide-react';
+import { getAppLocale } from '../../i18n/index.js';
 import WorkbenchDialog from './WorkbenchDialog.jsx';
 import { buildScreenshotEntries, createManualRow, createManualSegment, applyNormalCountMeaning } from './xhh/semantics.js';
 import WorkbenchCatalogSelect, { WorkbenchEntitySelect, WorkbenchPoolSelect } from './WorkbenchCatalogSelect.jsx';
@@ -7,6 +8,7 @@ import { SCREENSHOT_TYPES, screenshotPoolType, entitiesForWorkbenchPool } from '
 import './xhh/screenshotImport.css';
 
 const COUNT_FIELDS = { totalPulls: '普通抽取总数', fiveStarCount: '普通五星总数', sixStarCount: '普通六星总数', pity: '当前垫抽', initialPity: '入池时继承垫抽' };
+const EN_TYPES = { limited: 'Limited operators', celebration: 'Extra / Celebration', standard: 'Standard', beginner: 'Beginner' };
 const numberInput = (value, onChange, label, min = 0) => <input className="wb-input" aria-label={label} type="number" min={min} step="1" inputMode="numeric" value={value ?? ''} placeholder="未知" onChange={e => onChange(e.target.value)} />;
 
 function CropPreview({ imageUrl, rect }) {
@@ -32,6 +34,9 @@ function CropPreview({ imageUrl, rect }) {
 
 export default function WorkbenchScreenshotImport({ scope, pools = [], entities = [], selectedPoolId,
   existingHistory = [], existingEntries = [], onApply, onClose }) {
+  const isEnglish = getAppLocale() === 'en-US';
+  const tt = (zh, en) => isEnglish ? en : zh;
+  const typeLabel = tt('截图的卡池类型', 'Banner type in the screenshot');
   const [file, setFile] = useState(null);
   const [imageUrl, setImageUrl] = useState('');
   const [chosenType, setChosenType] = useState(() => {
@@ -56,13 +61,13 @@ export default function WorkbenchScreenshotImport({ scope, pools = [], entities 
     return () => URL.revokeObjectURL(url);
   }, [file]);
 
-  const cancel = () => { jobRef.current += 1; abortRef.current?.abort(); clientRef.current?.cancel(); setBusy(false); setProgress({ message: '已取消识别，可以重新开始' }); };
+  const cancel = () => { jobRef.current += 1; abortRef.current?.abort(); clientRef.current?.cancel(); setBusy(false); setProgress({ message: tt('已取消识别，可以重新开始', 'Scan canceled. You can start again.') }); };
   const close = () => { cancel(); onClose(); };
-  const confirmResultReset = action => !result?.segments.length || window.confirm(`${action}会清除当前 ${result.segments.length} 个池段的识别结果及人工修改，确定继续？`);
+  const confirmResultReset = action => !result?.segments.length || window.confirm(tt(`${action}会清除当前 ${result.segments.length} 个池段的识别结果及人工修改，确定继续？`, `Discard the results and edits for all ${result.segments.length} banner sections and continue?`));
   const chooseFile = selected => {
     if (!selected) return;
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(selected.type)) { setError('请选择 PNG、JPG 或 WebP 截图'); return; }
-    if (selected.size > 40 * 1024 * 1024) { setError('截图超过 40 MB，请先裁剪或压缩'); return; }
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(selected.type)) { setError(tt('请选择 PNG、JPG 或 WebP 截图', 'Choose a PNG, JPG or WebP screenshot.')); return; }
+    if (selected.size > 40 * 1024 * 1024) { setError(tt('截图超过 40 MB，请先裁剪或压缩', 'Crop or compress your screenshot to 40 MB or less.')); return; }
     if (!confirmResultReset('更换截图')) return;
     cancel(); setFile(selected); setResult(null); setError(''); setActiveRect(null); setProgress(null);
   };
@@ -72,7 +77,7 @@ export default function WorkbenchScreenshotImport({ scope, pools = [], entities 
     const job = ++jobRef.current;
     const controller = new AbortController(); abortRef.current = controller;
     setBusy(true); setError(''); setResult(null); setActiveRect(null);
-    setProgress({ message: '准备本地识别', current: 0, total: 1 });
+    setProgress({ message: tt('准备本地识别', 'Preparing to scan on this device…'), current: 0, total: 1 });
     try {
       const [{ createOcrClient }, { analyzeScreenshot }, { addVisualCandidates }] = await Promise.all([
         import('./xhh/ocrClient.js'), import('./xhh/semantics.js'), import('./xhh/visualCandidates.js'),
@@ -98,30 +103,30 @@ export default function WorkbenchScreenshotImport({ scope, pools = [], entities 
     if (draft.errors.length) { setError(draft.errors.join('；')); return; }
     onApply({ entries: draft.entries, warnings: [...(result?.warnings || []), ...draft.warnings] });
   };
-  const footer = <><span className="xhh-footer-hint">原图只在本机识别，确认后加入待审草稿</span><button type="button" className="wb-button" onClick={close}>取消</button>
-    <button type="button" className="wb-button wb-button--primary" disabled={busy || !result} onClick={apply}>加入工作台草稿</button></>;
+  const footer = <><span className="xhh-footer-hint">{tt('原图只在本机识别，确认后加入待审草稿', 'Scanned on this device only. Review the results before adding them to your draft.')}</span><button type="button" className="wb-button" onClick={close}>{tt('取消', 'Cancel')}</button>
+    <button type="button" className="wb-button wb-button--primary" disabled={busy || !result} onClick={apply}>{tt('加入工作台草稿', 'Add to draft')}</button></>;
 
-  return <WorkbenchDialog title="小黑盒截图识别" description="识别卡池、高星与抽数，再对照原图人工修正。截图可能只是某个时点或局部，未知信息请留空。" onClose={close} footer={footer}>
+  return <WorkbenchDialog title={tt('小黑盒截图识别', 'Scan a Xiaoheihe screenshot')} description={tt('识别卡池、高星与抽数，再对照原图人工修正。截图可能只是某个时点或局部，未知信息请留空。', 'Check the banners, high-rarity items and pull counts against the original image. Leave unknown values blank.')} onClose={close} footer={footer}>
     <div className="xhh-import">
       <section className="xhh-upload" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); if (!busy) chooseFile(e.dataTransfer.files[0]); }}>
-        <label className="xhh-file-label"><ImagePlus size={22} /><span>{file ? file.name : '选择或拖入小黑盒原始截图'}</span>
-          <input type="file" accept="image/png,image/jpeg,image/webp" aria-label="选择小黑盒截图" disabled={busy} onChange={e => { chooseFile(e.target.files[0]); e.target.value = ''; }} /></label>
-        <label className="xhh-pool-choice"><span>截图的卡池类型</span><WorkbenchCatalogSelect label="截图的卡池类型" value={chosenType} disabled={busy}
-          groups={[{ id: 'characters', label: '角色寻访', options: SCREENSHOT_TYPES.filter(type => type.id !== 'weapon').map(type => ({ value: type.id, label: type.label })) },
-            { id: 'weapons', label: '武器申领', options: [{ value: 'weapon', label: '武器池' }] }]}
+        <label className="xhh-file-label"><ImagePlus size={22} /><span>{file ? file.name : tt('选择或拖入小黑盒原始截图', 'Choose or drop the original screenshot')}</span>
+          <input type="file" accept="image/png,image/jpeg,image/webp" aria-label={tt('选择小黑盒截图', 'Choose Xiaoheihe screenshot')} disabled={busy} onChange={e => { chooseFile(e.target.files[0]); e.target.value = ''; }} /></label>
+        <label className="xhh-pool-choice"><span>{typeLabel}</span><WorkbenchCatalogSelect label={typeLabel} value={chosenType} disabled={busy}
+          groups={[{ id: 'characters', label: tt('角色寻访', 'Operators'), options: SCREENSHOT_TYPES.filter(type => type.id !== 'weapon').map(type => ({ value: type.id, label: tt(type.label, EN_TYPES[type.id]) })) },
+            { id: 'weapons', label: tt('武器申领', 'Arsenal'), options: [{ value: 'weapon', label: tt('武器池', 'Weapons') }] }]}
           onChange={type => { const next = type || 'limited'; if (next === chosenType || !confirmResultReset('切换卡池类型')) return; setChosenType(next); setResult(null); }} /></label>
-        <button type="button" className="wb-button wb-button--primary" disabled={!file || busy} onClick={recognize}><ScanLine size={17} />{result ? '重新识别' : '开始识别'}</button>
-        {busy && <button type="button" className="wb-button" onClick={cancel}><X size={16} />停止识别</button>}
+        <button type="button" className="wb-button wb-button--primary" disabled={!file || busy} onClick={recognize}><ScanLine size={17} />{result ? tt('重新识别', 'Scan again') : tt('开始识别', 'Start scan')}</button>
+        {busy && <button type="button" className="wb-button" onClick={cancel}><X size={16} />{tt('停止识别', 'Stop scan')}</button>}
       </section>
       {progress && <div className="xhh-progress" role="status" aria-live="polite"><span>{progress.message}</span>{busy && <progress aria-label="截图识别进度" max={progress.total || 1} value={progress.current || 0} />}</div>}
       {error && <div className="xhh-error" role="alert">{error}</div>}
       {result?.warnings.length > 0 && <ul className="xhh-warnings">{result.warnings.map((warning, i) => <li key={i}>{warning}</li>)}</ul>}
       {file && <div className="xhh-review-layout">
-        <aside className="xhh-preview"><div className="xhh-preview-heading"><strong>原图对照</strong><button type="button" className="wb-button" onClick={() => setShowOriginal(!showOriginal)}>{showOriginal ? '收起整图' : '查看整图'}</button></div>
+        <aside className="xhh-preview"><div className="xhh-preview-heading"><strong>{tt('原图对照', 'Original image')}</strong><button type="button" className="wb-button" onClick={() => setShowOriginal(!showOriginal)}>{showOriginal ? tt('收起整图', 'Hide image') : tt('查看整图', 'Show image')}</button></div>
           <CropPreview imageUrl={imageUrl} rect={activeRect} />
           {showOriginal && imageUrl && <div className="xhh-original"><img src={imageUrl} alt="待识别的小黑盒原始截图" /></div>}
         </aside>
-        <div className="xhh-corrections">{!result && <p className="xhh-empty">选择卡池类型后开始识别，具体卡池在识别结果中核对。</p>}
+        <div className="xhh-corrections">{!result && <p className="xhh-empty">{tt('选择卡池类型后开始识别，具体卡池在识别结果中核对。', 'Choose a banner type before scanning. Confirm the specific banner in the results.')}</p>}
           {result && <div className="xhh-global-meaning"><label><span>所有普通横条“N抽”的含义</span><select className="wb-input" aria-label="所有普通横条数字含义" value={normalMeaning} onChange={e => {
             setNormalMeaning(e.target.value); setResult(previous => ({ ...previous, segments: applyNormalCountMeaning(previous.segments, e.target.value) }));
           }}><option value="unknown">请选择数字含义</option><option value="interval">距上次六星的间隔（可跨池）</option><option value="index">本池普通抽取中的位置</option></select></label><small>一次应用于本次截图的所有普通横条。免费十连的位置与武器角标分别核对。</small></div>}

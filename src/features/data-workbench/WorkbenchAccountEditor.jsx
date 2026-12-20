@@ -6,6 +6,7 @@ import { validateWorkbenchRules } from '../../../shared/workbenchRules.js';
 import { isWorkbenchPoolUnopened, validateWorkbenchPoolOperations, workbenchPoolUnavailableMessage } from '../../../shared/workbenchPoolAvailability.js';
 import { commitWorkbenchEntries, getWorkbenchCommit, loadWorkbenchContext, validateWorkbenchWorkspace } from '../../services/dataWorkbenchService.js';
 import { useI18n } from '../../i18n/index.js';
+import { localizePoolName } from '../../utils/gameDataI18n.js';
 import StatisticsPoolList from '../../components/summary/StatisticsPoolList.jsx';
 import { buildWorkspacePayload, readWorkbenchSession, writeWorkbenchSession, WORKBENCH_DRAFT_TTL_MS } from './workbenchStorage.js';
 import WorkbenchDialog from './WorkbenchDialog.jsx';
@@ -29,6 +30,7 @@ const normalizeHistory = row => ({ ...row, id: row.record_id ?? row.id, poolId: 
 
 export default function WorkbenchAccountEditor({ ownerId, scope, pools, entities, currentPoolId, onRefresh, onDirtyChange, accountHeader, autoPromptEnabled = true, catalogReady = true, startRequest, onStartHandled, questionnaireReadDelayMs = 15000 }) {
   const { locale, isEnglish } = useI18n();
+  const tt = (zh, en) => isEnglish ? en : zh;
   const [session, setSession] = useState(() => readWorkbenchSession(ownerId, scope) || { draft: createWorkbenchDraft({ ownerId, scope }), expiresAt: Date.now() + WORKBENCH_DRAFT_TTL_MS });
   const [context, setContext] = useState({ entries: [], history: [], loaded: false });
   const [selectedPoolId, setPoolId] = useState(() => pools.some(pool => pool.id === currentPoolId) ? currentPoolId : session.draft.entries[0]?.poolId || pools[0]?.id);
@@ -79,19 +81,20 @@ export default function WorkbenchAccountEditor({ ownerId, scope, pools, entities
   const canSave = validation?.preview?.canCommit && validation.draftRevision === draft.revision && validation.validationToken && (!validation.preview.warnings?.length || warningsAccepted) && !locked;
 
   async function reload() {
-    const next = await loadWorkbenchContext(scope);
+    const next = await loadWorkbenchContext(scope, { expectedOwnerId: ownerId });
     if (alive.current) setContext({ ...next, loaded: true, history: next.history.map(normalizeHistory) });
   }
   useEffect(() => {
     alive.current = true;
     let active = true;
-    loadWorkbenchContext(scope).then(next => {
+    const controller = new AbortController();
+    loadWorkbenchContext(scope, { expectedOwnerId: ownerId, signal: controller.signal }).then(next => {
       if (!active) return;
       setContext({ ...next, loaded: true, history: next.history.map(normalizeHistory) });
     }).catch(failure => { if (active) setError(failure.message); });
-    return () => { active = false; alive.current = false; };
+    return () => { active = false; alive.current = false; controller.abort(); };
     // The parent keys the complete session by owner, account and server.
-  }, [scope]);
+  }, [ownerId, scope]);
   useEffect(() => {
     if (!autoPromptEnabled || locked || !context.loaded || !selectedPool) return;
     if (startRequest) {
@@ -195,34 +198,38 @@ export default function WorkbenchAccountEditor({ ownerId, scope, pools, entities
     if (entry.kind === 'pool-ledger') { setQuestionnaireScope(entry.poolId); setFlow('questionnaire'); return; }
     setEditing({ original: entry, value: entry });
   };
-  const tt = (zh, en) => isEnglish ? en : zh;
+  const selectLabel = tt('选择卡池', 'Select banner');
 
   return <div className="wb-pool-workspace">
-    <aside className="wb-pool-sidebar ex-theme" aria-label="卡池选择">
-      <div className="wb-sidebar-heading"><strong>选择卡池</strong><span className="wb-sidebar-selection">{selectedPool?.name || '选择卡池'}</span><button className="wb-text-button wb-sidebar-toggle" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}>{filtersOpen ? '收起' : '展开'}</button></div>
+    <aside className="wb-pool-sidebar ex-theme" aria-label={tt('卡池选择', 'Banner selection')}>
+      <div className="wb-sidebar-heading"><strong>{selectLabel}</strong>
+        <span className="wb-sidebar-selection">{selectedPool ? localizePoolName(selectedPool, { locale }) : selectLabel}</span>
+        <button className="wb-text-button wb-sidebar-toggle" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}>{filtersOpen ? tt('收起', 'Hide') : tt('展开', 'Show')}</button>
+      </div>
       <div className={`wb-sidebar-body ${filtersOpen ? 'is-open' : ''}`}><StatisticsPoolList pools={pools} counts={counts} scope={{ kind: 'pool', poolId: selectedPoolId }} onSelect={next => { setPoolId(next.poolId); setFiltersOpen(false); }} locale={locale} t={tt} allowGroups={false} /></div>
     </aside>
     <main className="wb-workspace-content">
       {accountHeader}
-      <div className="wb-overview" aria-label="账号数据总览">
-        {[['总抽数', metrics.combined.totalPulls], ['六星', metrics.combined.sixStarCount], ['五星', metrics.combined.fiveStarCount]].map(([label, value]) => <div key={label}><span>{label}</span><strong>{context.loaded ? value.toLocaleString(locale) : '—'}</strong></div>)}
-        {!!changeCount && <span className="wb-pending-badge">{changeCount} 项待保存</span>}
+      <div className="wb-overview" aria-label={tt('账号数据总览', 'Account overview')}>
+        {[[tt('总抽数', 'Total pulls'), metrics.combined.totalPulls], [tt('六星', '6-star'), metrics.combined.sixStarCount], [tt('五星', '5-star'), metrics.combined.fiveStarCount]].map(([label, value]) => <div key={label}><span>{label}</span><strong>{context.loaded ? value.toLocaleString(locale) : '—'}</strong></div>)}
+        {!!changeCount && <span className="wb-pending-badge">{changeCount} {tt('项待保存', 'unsaved')}</span>}
       </div>
-      {storageFailed && <p className="wb-notice wb-notice--warning" role="alert">浏览器未能保存草稿，请勿关闭页面。</p>}
+      <p className="text-xs leading-5 text-slate-500 dark:text-zinc-400">{tt('以上统计含免费十连和当前草稿中的修改。', 'These totals include free 10-pulls and edits in your current draft.')}</p>
+      {storageFailed && <p className="wb-notice wb-notice--warning" role="alert">{tt('浏览器未能保存草稿，请勿关闭页面。', 'Could not save the draft in this browser. Keep this page open.')}</p>}
       {error && <p className="wb-notice wb-notice--error" role="alert">{error}</p>}
       {message && <p className="wb-notice wb-notice--success" role="status">{message}</p>}
       <div className="wb-workspace-heading"><div><button type="button" className="wb-button" aria-pressed={showFiveStars} onClick={() => setShowFiveStars(!showFiveStars)}>
-        {showFiveStars ? <Eye size={14} /> : <EyeOff size={14} />}{showFiveStars ? '隐藏五星' : '显示五星'}
+        {showFiveStars ? <Eye size={14} /> : <EyeOff size={14} />}{showFiveStars ? tt('隐藏五星', 'Hide 5-stars') : tt('显示五星', 'Show 5-stars')}
       </button><button type="button" className="wb-button" disabled={locked || Boolean(changeCount) || !context.loaded}
-        title={changeCount ? '请先保存或放弃当前草稿，再查看撤回记录' : '查看最近五次修改和撤回影响'}
-        onClick={() => setRevisionsOpen(true)}><History size={14} />修改记录</button></div>
-        <button className="wb-button wb-button--primary" disabled={locked || selectedUnopened || !context.loaded || !selectedPool} onClick={() => setFlow('choose')}><PenLine size={15} /> 开始导入／修改</button>
+        title={changeCount ? tt('请先保存或放弃当前草稿，再查看撤回记录', 'Save or discard your draft first') : tt('查看最近五次修改和撤回影响', 'Review the last five changes and what undoing them affects')}
+        onClick={() => setRevisionsOpen(true)}><History size={14} />{tt('修改记录', 'Edit history')}</button></div>
+        <button className="wb-button wb-button--primary" disabled={locked || selectedUnopened || !context.loaded || !selectedPool} onClick={() => setFlow('choose')}><PenLine size={15} /> {tt('开始导入／修改', 'Import or edit')}</button>
       </div>
-      {selectedUnopened && <p className="wb-notice" role="status">{workbenchPoolUnavailableMessage(selectedPool)}</p>}
-      {!context.loaded ? <div className="wb-surface p-6">{!error && <p role="status">正在读取账号已有记录…</p>}<button className="wb-button" onClick={() => run(reload)} disabled={busy}><RefreshCw size={14} /> 重试读取</button></div> : <>
-        {!selectedEntries.length && !selectedHistory.length && <div className="wb-empty-draft"><ClipboardList size={28} /><h3>此卡池尚无记录</h3><p>可以通过问卷、截图或转换文件开始整理。</p></div>}
-        <WorkbenchTimeline key={selectedPoolId} entries={selectedEntries} history={selectedHistory} intervalHistory={projectedHistory} showFiveStars={showFiveStars} pools={pools} entities={entities} validations={selectedEntries.map(entry => validateWorkbenchEntry(entry, { pools, entities }))} renderActions={entry => <button className="wb-row-edit" aria-label="编辑内容" title="点击编辑" disabled={locked || selectedUnopened} onClick={() => editEntry(entry)}><PenLine size={14} /><span>编辑</span></button>} />
-        {!!selectedHistory.length && <details className="wb-history-records"><summary>查看此池全部原有明细（{selectedHistory.length} 条）</summary><div>{selectedHistory.slice(0, visibleHistory).map(row => <button key={row.id} className="wb-history-record" disabled={locked || selectedUnopened} onClick={() => setHistoryEditing(row)}><span>{row.rarity}★ {entities.find(item => String(item.id) === String(row.characterId))?.name || row.name || '身份待确认'}</span><small>{row.timestamp ? new Date(row.timestamp).toLocaleString(locale) : '时间未知'}{row._changed ? ' · 修改待保存' : ''}</small><PenLine size={13} /></button>)}</div>{selectedHistory.length > visibleHistory && <button className="wb-button" onClick={() => setVisibleHistory(count => count + 50)}>显示更多原有明细</button>}</details>}
+      {selectedUnopened && <p className="wb-notice" role="status">{tt(workbenchPoolUnavailableMessage(selectedPool), 'This banner has not opened yet. You can add records once it opens.')}</p>}
+      {!context.loaded ? <div className="wb-surface p-6">{!error && <p role="status">{tt('正在读取账号已有记录…', 'Loading existing records…')}</p>}{error && <button className="wb-button" onClick={() => run(reload)} disabled={busy}><RefreshCw size={14} /> {tt('重试读取', 'Retry')}</button>}</div> : <>
+        {!selectedEntries.length && !selectedHistory.length && <div className="wb-empty-draft"><ClipboardList size={28} /><h3>{tt('此卡池尚无记录', 'No records for this banner')}</h3><p>{tt('可以通过问卷、截图或转换文件开始整理。', 'Start with a questionnaire, a screenshot or a converted file.')}</p></div>}
+        <WorkbenchTimeline key={selectedPoolId} entries={selectedEntries} history={selectedHistory} intervalHistory={projectedHistory} showFiveStars={showFiveStars} pools={pools} entities={entities} validations={selectedEntries.map(entry => validateWorkbenchEntry(entry, { pools, entities }))} renderActions={entry => <button className="wb-row-edit" aria-label={tt('编辑内容', 'Edit record')} title={tt('点击编辑', 'Edit record')} disabled={locked || selectedUnopened} onClick={() => editEntry(entry)}><PenLine size={14} /><span>{tt('编辑', 'Edit')}</span></button>} />
+        {!!selectedHistory.length && <details className="wb-history-records"><summary>{tt(`查看此池全部原有明细（${selectedHistory.length} 条）`, `View existing records for this banner (${selectedHistory.length})`)}</summary><div>{selectedHistory.slice(0, visibleHistory).map(row => <button key={row.id} className="wb-history-record" disabled={locked || selectedUnopened} onClick={() => setHistoryEditing(row)}><span>{row.rarity}★ {entities.find(item => String(item.id) === String(row.characterId))?.name || row.name || tt('身份待确认', 'Unconfirmed')}</span><small>{row.timestamp ? new Date(row.timestamp).toLocaleString(locale) : tt('时间未知', 'Time unknown')}{row._changed ? tt(' · 修改待保存', ' · Unsaved') : ''}</small><PenLine size={13} /></button>)}</div>{selectedHistory.length > visibleHistory && <button className="wb-button" onClick={() => setVisibleHistory(count => count + 50)}>{tt('显示更多原有明细', 'Show more records')}</button>}</details>}
         {!!changeCount && <details className="wb-change-review"><summary>核对本次影响范围（{changeCount} 项）</summary><ul>
           {activeDrafts.map(entry => <li key={entry.entryId}>新增：{pools.find(pool => pool.id === entry.poolId)?.name} · {entry.kind === 'pool-ledger' ? '卡池存档' : '补充信息'}</li>)}
           {historyChanges.map(change => <li key={`history:${change.recordId}`}>原有明细修改：{pools.find(pool => pool.id === change.currentPoolId)?.name}<span>{Object.keys(change.changes).join('、')}</span></li>)}
@@ -240,14 +247,14 @@ export default function WorkbenchAccountEditor({ ownerId, scope, pools, entities
         <div className="wb-save-actions"><button className="wb-button" disabled={busy || !catalogReady || !changeCount || !context.loaded} onClick={() => run(validate)}>{busy ? '正在处理…' : '规则验证'}</button><button className="wb-button wb-button--primary" disabled={!canSave} onClick={() => run(save)}>保存导入／修改</button></div>
       </div>}
     </main>
-    {flow === 'choose' && <WorkbenchDialog title="开始导入／修改" description="选择你手头的信息形式，完成后回到卡片核对。" onClose={() => setFlow('')}>
+    {flow === 'choose' && <WorkbenchDialog title={tt('开始导入／修改', 'Import or edit')} description={tt('选择你手头的信息形式，完成后回到卡片核对。', 'Choose an input method, then review the records before saving.')} onClose={() => setFlow('')}>
       <div className="wb-method-options">
-        <button onClick={() => setFlow('questionnaire')}><ClipboardList size={23} /><strong>逐卡池问卷</strong><span>有截图或记得数据，逐步回答已知信息</span></button>
-        <button onClick={() => setFlow('screenshot')}><ImagePlus size={23} /><strong>小黑盒截图识别</strong><span>适用于小黑盒及高度相似的时间线截图</span></button>
-        <button onClick={() => reviewCollectedInput(null)}><FileJson size={23} /><strong>表单、JSON 或 AI 导入</strong><span>直接填写、粘贴 JSON，或复制转换提示词</span></button>
+        <button onClick={() => setFlow('questionnaire')}><ClipboardList size={23} /><strong>{tt('逐卡池问卷', 'Banner questionnaire')}</strong><span>{tt('有截图或记得数据，逐步回答已知信息', 'Enter what you remember or can read from a screenshot.')}</span></button>
+        <button onClick={() => setFlow('screenshot')}><ImagePlus size={23} /><strong>{tt('小黑盒截图识别', 'Xiaoheihe screenshot')}</strong><span>{tt('适用于小黑盒及高度相似的时间线截图', 'Use a Xiaoheihe timeline screenshot or a similar layout.')}</span></button>
+        <button onClick={() => reviewCollectedInput(null)}><FileJson size={23} /><strong>{tt('表单、JSON 或 AI 导入', 'Form, JSON or AI import')}</strong><span>{tt('直接填写、粘贴 JSON，或复制转换提示词', 'Fill in the form, paste JSON or copy the conversion prompt.')}</span></button>
       </div>
     </WorkbenchDialog>}
-    <Suspense fallback={flow && flow !== 'choose' ? <WorkbenchDialog title="正在加载录入模块" onClose={() => setFlow('')}><p role="status">请稍候…</p></WorkbenchDialog> : null}>
+    <Suspense fallback={flow && flow !== 'choose' ? <WorkbenchDialog title={tt('正在加载录入模块', 'Loading editor')} onClose={() => setFlow('')}><p role="status">{tt('请稍候…', 'Please wait…')}</p></WorkbenchDialog> : null}>
       {revisionsOpen && <RevisionDialog pools={pools} onClose={() => setRevisionsOpen(false)} onReverted={async () => {
         setValidation(null); setWarningsAccepted(false); await reload(); await onRefresh?.();
       }} />}
