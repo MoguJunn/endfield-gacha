@@ -1,14 +1,12 @@
 import { SPRING_PREVIEW_CN_LIVE_URL as OFFICIAL_CN_LIVE_URL } from './community.js';
 
-// Broadcast time from the official poster supplied for the November 21 program.
-// This is a special program, not a version release date.
+// The program listing gives the broadcast time in UTC+8, not a release date.
 export const ACTIVE_VERSION_PREVIEW = Object.freeze({
-  title: '全新版本 & 2.0 揭幕前瞻',
-  titleEn: 'New Version & 2.0 Reveal',
-  startsAt: '2026-11-21T19:30:00+08:00',
-  // Restore the briefing when the official recap goes live (BV1pvyhzdER5).
-  endsAt: '2026-11-21T20:45:00+08:00',
-  sourceUrl: 'https://i0.hdslb.com/bfs/new_dyn/d1fb63e04b7d6274d033fdae6a7ae71b1265652806.png',
+  title: '周年庆典 & 2.0 版本前瞻特别节目',
+  titleEn: '1st Anniversary & Version 2.0 Special Program',
+  startsAt: '2026-12-29T19:30:00+08:00',
+  // Local display cutoff only. No official end time has been announced.
+  endsAt: '2026-12-30T00:00:00+08:00',
   liveUrl: OFFICIAL_CN_LIVE_URL,
 });
 
