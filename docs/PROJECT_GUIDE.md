@@ -42,6 +42,7 @@ npm run dev
 前端开发使用 [.env.contributor.example](../.env.contributor.example)。完整服务端部署参考 [.env.example](../.env.example)，真实值保存在本地环境文件或部署平台的秘密存储中。
 
 - `VITE_*` 会进入浏览器构建，只用于可公开的 URL、publishable key 和界面开关。
+- `VITE_FILE_IMPORT_JOBS=1` 为登录用户启用普通文件后台导入。先部署数据库、任务接口与文件服务，再开启并重新构建前端。未开启时沿用前台逐批保存。贡献者沙盒不接入真实文件队列。
 - `SUPABASE_URL`、`SUPABASE_SECRET_KEY` 供服务端使用；旧 `SUPABASE_SERVICE_ROLE_KEY` 别名仍可兼容。
 - OAuth Client Secret、`OAUTH_STATE_SECRET`、identity keyring 和 Session 密钥只放服务端，配置见 [认证专题](AUTH_SECURITY_HARDENING.md)。
 - 个人分析 Worker 需要 `PERSONAL_ANALYSIS_WORKER_ENABLED` 和独立 secret；详细调度见 [Worker 指南](PERSONAL_ANALYSIS_WORKER.md)。
@@ -78,9 +79,9 @@ npm run perf:report
 1. 配置 Supabase/PostgreSQL，按 [数据库指南](../supabase/README.md) 执行完整 baseline；不要重复执行已包含的历史迁移。
 2. 在服务端配置 Supabase secret、会话密钥与所需功能变量；浏览器只接收公开变量。
 3. 配置个人分析 schema 7 队列，核对实际运行的 Worker 能领取并发布匹配版本的任务。同机定时器和 HTTP 派发按部署环境选择。使用 `pg_cron + pg_net` 时同步 Vault 中不可变的 `personal_analysis_worker_url`。 [Worker 指南](PERSONAL_ANALYSIS_WORKER.md)
-4. 按 [统计调度](STATISTICS_SCHEDULING.md) 部署常驻统计 Worker，并完成对应计算版本的公开／个人快照预热。
-5. 构建并部署主站与 API，配置 `vercel.json` 的路由和响应头；数据库必须先于依赖新字段／RPC 的代码。
-6. 核对正式域名、版本、公共页面、认证边界、快照读取与缓存失效。需要的邮件、BOT 和代理逐项配置及验证。
+4. 按[统计调度](STATISTICS_SCHEDULING.md)部署定时统计服务，先准备账号输入，再核对公开和个人统计快照。检查[首次待发布时间与失败计数](STATISTICS_RECOVERY.md#判断任务是否逾期)。
+5. 部署同源 API 和主站，核对 `vercel.json` 路由与响应头。需要后台文件导入时，按[部署与回退](FILE_IMPORT_RELIABILITY.md#部署与回退)安装独立常驻服务，确认能够领取任务后再构建启用开关的前端。单独部署网页不会启动文件或统计服务。
+6. 核对正式域名、版本、公共页面、认证边界、快照读取与缓存失效。文件任务验证应区分分片接收、后台保存和个人分析更新。需要的邮件、BOT 和代理逐项配置及验证。
 
 仓库默认使用 GitHub-connected Vercel：推送 `main` 触发生产构建。发布前准备数据库与后台计算，发布后确认部署 Ready 和正式域名指向正确版本，流程见 [发布检查](RELEASE_CHECKLIST.md)。
 
@@ -92,7 +93,7 @@ npm run perf:report
 
 ## 官方导入与数据维护
 
-第三方文件使用主站鉴权 API 分批保存，不调用下述官方抓取任务。2026-10-17 的文件修复只更新网站代码，没有新增数据库迁移或更换 CN／INTL 导入服务。格式及资料精度见 [第三方迁入](RESCUE_FILE_IMPORT.md)，预览、服务器已保存量与总览快照的区别见 [文件导入恢复](FILE_IMPORT_RELIABILITY.md)。
+普通文件使用主站鉴权 API 和数据库批次回执。后台模式通过 `mode=file-import` 接收分片，独立文件服务处理整份任务。回退前端开关时保留服务处理已经接收的文件和清理过期分片。格式及资料精度见[第三方迁入](RESCUE_FILE_IMPORT.md)，保存与统计口径见[文件导入恢复](FILE_IMPORT_RELIABILITY.md)。
 
 官方数据获取由独立 CN／INTL 后端承接。浏览器提交 `import-full` 后轮询 `import-status`；后端规范化、过滤非寻访事件、内部暂存并通过 RPC 原子写入。可精确定位的未知记录产生核对提醒，缺少账号／区服／卡池／序号等安全归属的记录跳过。
 

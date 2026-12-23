@@ -14,9 +14,35 @@
 
 1. 备份数据库并完整读取归档，另存旧程序和函数定义。已有库按编号应用 `2026122001` 至 `2026122004`，分别处理文件批量写入、后台队列、业务冲突和导入维护。确认普通暂存索引和唯一约束的键、排序、谓词完全一致且无依赖后，繁忙库可在事务外执行 `DROP INDEX CONCURRENTLY public.idx_official_import_staged_task`，保留唯一约束。运行 `ANALYZE public.history` 更新查询规划信息。
 2. 暂停全服统计定时器，等当前轮结束。按顺序应用 `2026122005` 至 `2026122012`，启用分批统计输入、分项汇总、独立调度、个人手气投影、按键更新的公共缓存和首次待发布时间记录。最后两项租约迁移将角色统计最终调整为 15 分钟。运行 `node scripts/build-statistics-worker.mjs`，核对构建产物后替换旧程序。同步更新服务及同机部署的 `serialization.conf`，重载 systemd 并确认 `TimeoutStartUSec=20min`，再恢复定时器。继续使用原有个人分析优先级、共享锁和资源限制。
-3. 从服务端调用 `statistics_worker_health()` 查看统计和导入队列。`pendingInputs` 是尚未准备完成的账号数。`overdue` 使用每项第一次未发布变更的时间判断，连续上传不会重置等待时间。它统计缺少快照或超过两个周期的任务，也包括按时间刷新的总览。`failed` 是有失败记录的待更新任务。`overdueFiles` 和 `expiredParts` 分别反映超过十分钟无进展的文件任务和过期未清理的上传。后台「站点健康」会展示异常。
+3. 从服务端调用 `statistics_worker_health()` 查看统计和导入队列。`pendingInputs` 是尚未准备完成的账号数，`failed` 是有失败记录的待更新任务数。`overdueFiles` 和 `expiredParts` 分别反映超过十分钟无进展的文件任务和超过 35 分钟未更新的未完成上传。后台「站点健康」会展示异常。
 4. 首次准备期间检查 `inputs-prepared` 日志中的完成账号数和行数。`context-ready` 记录所需条数、实际读取和复用条数。失败时检查 `failurePhase` 所示的阶段和 `code` 所示的分类。输入准备和角色历史读取各自退避 5 至 30 分钟，其他独立任务可继续。个人分析到来时停止领取，已领取的读取任务让出后不累计失败。角色范围的异步读取信号为 13 分钟，武器与个人为 3 分钟。同步计算也会占用租约时间，需结合 `shared-history-ready` 和 `job-finished` 记录判断各阶段用时。数据库在发布时校验租约与修订。不要手工推进已发布修订号。
 5. 对照公开统计接口的更新时间、单池计数和详情，再用相同资格条件核对数据库。新上传可能产生新的待刷新任务。排障时分别核对排队时间、失败次数、任务领取时间和最新完整结果。返回 HTTP 200 只能说明接口可以读取。
+
+## 判断任务是否逾期
+
+页面的 `pendingChanges` 表示还有变更未发布，`stale` 标识当前展示的快照已过刷新时间。后台 `overdue` 用于告警。例如一个月没有变化的卡池刚收到新记录时，页面可继续展示上个月的结果，后台从这次变更开始计时。
+
+- `revision` 与 `published_revision` 不同表示仍待发布。`pending_since` 保存首次未发布变更时间，连续上传或重试保留原时间，发布追平时清空。迁移 `2026122012` 对已有待发布项从迁移时刻开始计时。
+- 需要刷新且没有计算时间的任务立即计入逾期。已有结果的普通任务等待超过两个当前刷新周期才计入。`global_summary` 还要定时刷新活跃数据，按上次计算时间判断，即使没有新增记录也可能逾期。
+- `oldestPublicAt` 是需要刷新的公共任务中最早的计算时间。判断积压请同时检查等待时长、有效租约和重试时间。健康检查返回零次失败或零项逾期时，仍可能有新修订等待正常调度。
+
+以下只读查询按任务类型汇总，避免输出个人标识、原始历史和租约凭证。`pending` 只统计修订落后项，`waiting_since` 表示其中最早的未发布变更时间。
+
+```sql
+SELECT split_part(scope_key, ':', 1) AS kind,
+       count(*) FILTER (WHERE revision <> published_revision) AS pending,
+       min(pending_since) AS waiting_since,
+       count(*) FILTER (WHERE lease_until > now()) AS leased,
+       count(*) FILTER (WHERE retry_at > now()) AS backing_off
+FROM public.statistics_jobs
+GROUP BY 1 ORDER BY 1;
+```
+
+## 核对单池与合池数量
+
+先确认所比较的快照都覆盖同一批变更。总览、公共卡池分析和趋势的常规抽取数排除免费与赠送，日趋势和周趋势分别合计，不能相加。单池观测包含免费结果，排除直接赠送，再检查 `observations.meta.exclusions` 中的身份、时间、星级及重复标识计数。
+
+合池内应比较同一响应的 `observations.total` 与 `observations.members` 各项 `total` 之和。合池对同一账号的记录标识跨成员去重，独立单池只看到本池记录。若各单池独立相加更多，先比较合池和单池的 `duplicate` 计数并核对源行数，不凭差额删除历史。[观测规则](STATS_OBSERVATION_CONTRACT.md)
 
 ## 个人概览读取
 

@@ -2,7 +2,7 @@
 
 这份文件只保留“从哪里开始读代码”的索引。系统边界、数据流、缓存和数据库分层详见 [ARCHITECTURE.md](ARCHITECTURE.md)；部署、环境变量和维护命令详见 [PROJECT_GUIDE.md](PROJECT_GUIDE.md)。
 
-当前索引包含 `v4.7.1` 及截至 `7db33656` 的发布后修复。 [版本记录](RELEASE_4.7.1.md) · [项目进展](RECENT_DELIVERY_STATUS.md)
+当前索引包含 `v4.7.1` 及截至 `9c8eae94` 的发布后修复。 [版本记录](RELEASE_4.7.1.md) · [项目进展](RECENT_DELIVERY_STATUS.md)
 
 武器池时间管理入口：`shared/weaponPoolSchedule.js`（自动识别／三期截止预览）、`src/components/admin/pools/PoolEditDialog.jsx`（关联选择及一键填入）、`src/hooks/admin/usePools.js`（草稿和保存）、`supabase/migrations/2026100701_weapon_character_pool_schedule.sql`（持久关联与 RPC）。独立日历数据库时间优先规则位于 `endfield-version-calendar/lib/calendar-core.js`；说明见 [卡池时间管理](POOL_SCHEDULE_MANAGEMENT.md)。
 
@@ -52,6 +52,7 @@
 - 公共与个人快照读取：`api/_routes/root/stats.js`、`api/_lib/scheduledStatistics.js`、`personalStatisticsSnapshot.js`、`src/services/scheduledStatisticsService.js`。
 - 贡献者沙盒统计：`src/dev/contributorDemoStatistics.js`，从演示历史计算单池、合池与个人范围，开发模式外继续使用同源 API。
 - 定时计算与失效策略：`api/_lib/statisticsWorker.js`、`shared/statisticsRefreshPolicy.js`、`scripts/run-statistics-worker.mjs`、`scripts/systemd/endfield-statistics.*`。
+- `api/_lib/statisticsInputs.js` 准备分批输入并校验角色上下文，`api/_lib/statisticsScopeAggregate.js` 计算单池与合池。`api/_lib/adminSiteHealth.js` 读取 `statistics_worker_health()` 检查统计与文件队列。回归见 `api/__tests__/statisticsInputs.test.js`、`supabase/tests/statistics-recovery.sql`。[统计恢复](STATISTICS_RECOVERY.md)
 - 本地只读数据准备及验证：`scripts/prepare-statistics-local-preview.mjs`、`verify-statistics-schedule-sql.mjs`、`verify-pool-statistics-live.mjs`。
 - 指南与构造样例仅供 Vite DEV：`statistics-preview.html`、`src/dev/StatisticsExperiencePreview.jsx`、`statisticsPreviewData.js`；真实业务动作待接入。
 - 全桌面页面宽度与动效：`src/components/app/desktopPageLayout.css`、`DesktopPageMotion.jsx`，共用首页响应式尺度。
@@ -90,7 +91,8 @@
 ### 文件迁入与手机交互定位
 
 - `src/utils/dataImportFileParser.js` 解析包含 0.8.0 重构工作表的 XLSX，同目录的 `dataFormatRegistry.js`、`dataImport.js` 和 `dataExport.js` 处理格式、规范化和导出。`importFreeStatusKnown` 传入明细的 `import_free_status_known` 列。
-- `src/hooks/app/useDataExportImport.js` 和 `src/hooks/app/useCloudSync.js` 分批调用私有账号 API。`save_file_history_rows` 在数据库逐批去重并返回回执，`src/utils/importPendingDraft.js` 管理按网站用户和标签页隔离的 IndexedDB 预览及进度。
+- `src/hooks/app/useDataExportImport.js` 选择后台任务或前台批次，`src/utils/importPendingDraft.js` 管理按网站用户和标签页隔离的 IndexedDB 预览。`shared/fileImportJob.js` 定义分片与批次限制，`src/services/fileImportJobs.js` 上传并读取进度，`src/features/import/components/FileImportStatus.jsx` 展示任务状态。
+- `api/_lib/fileImportJobs.js` 处理本人的分片、查询与取消。`api/_lib/fileImportWorker.js` 领取任务、重新校验并调用 `commit_file_import_batch`。两种保存路径共用 `save_file_history_rows`。构建与运行入口为 `scripts/build-file-import-worker.mjs`、`scripts/run-file-import-worker.mjs` 和 `scripts/systemd/endfield-file-import.service`。回归见 `api/__tests__/fileImportJobs.test.js` 与 `supabase/tests/file-import-jobs.sql`。
 - 跨格式逐条消耗、真实序号优先与缺字段匹配：`src/utils/importHistoryMerge.js`；回归：`src/utils/__tests__/importHistoryMerge.test.js`、`src/hooks/app/__tests__/useDataExportImport.test.jsx`。
 - 小助手／Wiki 适配与补录合并：`src/utils/rescueImport.js`、`src/services/rescueImportService.js`；通用补录传输：`src/services/workbenchTransferService.js`。
 - 文件选择、账号确认与进度：`src/components/modals/DataImportWizardModal.jsx`、`GachaModals.jsx`；工作台确认弹窗挂载到页面根层：`src/features/data-workbench/WorkbenchFileImport.jsx`。

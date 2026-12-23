@@ -1,6 +1,6 @@
 # Architecture
 
-本文档描述 `v4.7.1` 及截至 `7db33656` 的架构。双端共享首页、工作台与文件预览，个人分析使用 schema 7，公共统计快照使用 `public-statistics-v6`。独立 CN／INTL 后端承接官方数据获取、规范化、暂存与原子写入。 [发布记录](RELEASE_4.7.1.md) · [项目进展](RECENT_DELIVERY_STATUS.md)
+本文档描述 `v4.7.1` 及截至 `9c8eae94` 的架构。双端共享首页、工作台与文件预览，个人分析使用 schema 7，定时统计使用 `public-statistics-v6`。独立 CN／INTL 后端负责官方记录，普通文件由主站接口和文件导入服务处理。 [发布记录](RELEASE_4.7.1.md) · [项目进展](RECENT_DELIVERY_STATUS.md)
 
 限定武器池通过 `pools.character_pool_id` 保存同期限定角色池；后台共用 `shared/weaponPoolSchedule.js` 识别与预览三期截止时间，经管理员填入和既有 RPC 原子保存，不自动追写截止日期。独立版本日历读取主站数据库时间，卡池时间不再由本地备份覆盖；缓存和操作边界见 [卡池时间管理](POOL_SCHEDULE_MANAGEMENT.md)。
 
@@ -19,6 +19,13 @@ flowchart LR
   Browser --> ImportBackend["Private CN / INTL import backend"]
   ImportBackend --> ImportStaging["Official import staging"]
   ImportStaging --> SupabaseDb
+  PublicApi --> FileQueue["普通文件分片与任务"]
+  FileQueue --> FileWorker["文件导入服务"]
+  FileWorker --> SupabaseDb
+  SupabaseDb --> StatsInputs["按账号准备的公共统计输入"]
+  StatsInputs --> StatsWorker["定时统计服务"]
+  StatsWorker --> StatsSnapshots["统计快照与公共缓存"]
+  PublicApi --> StatsSnapshots
   Browser --> AnalysisApi["/api/account-gacha-data\nanalysis mode"]
   AnalysisApi --> AnalysisSnapshot["personal_analysis_snapshots"]
   AnalysisScheduler["既有服务器调度 / 按环境配置的 HTTP 调度"] --> AnalysisWorker["个人分析 Worker"]
@@ -73,7 +80,9 @@ flowchart LR
 
 `SummaryView` 和移动统计入口复用 `PoolStatisticsWorkspace`，提供单池及限定角色、限定武器、常驻武器、重构寻访、重构申领五类范围。十图、头像选择、分类排序与旧指标／资源读取同一选择范围。合池先逐账号、逐期、逐对象计算首次，再按当期身份汇总类别；账号覆盖跨期去重，不能相加各池账号数。
 
-`statistics_jobs`、`statistics_snapshots` 与 `statistics_activity` 由常驻 `statisticsWorker` 按范围策略处理；实际刷新周期和快照版本以[调度说明](STATISTICS_SCHEDULING.md)为准。GET 读取匹配版本的快照，不扫描历史、不触发重算。目录成员或目标签名变化、租约与修订冲突、分页不完整均阻止发布不完整结果。旧 `metrics` / `resources` 随范围迁入快照，资源次序仍读取完整相关账号上下文；已有 owner/account 个人分析 Worker 保持独立职责。
+`statisticsWorker` 由定时器分轮启动。数据库按网站账号维护输入修订，`statistics_internal` 保存可重建的分块历史与分项汇总。角色任务读取目标池贡献账号在同一区服的角色历史，武器任务只读指定成员。总览、排名、图鉴、公共卡池分析和趋势分别领取、计算和发布。个人统计和手气也由该服务生成，个人分析 schema 7 由另一服务计算。
+
+GET 只读匹配版本的快照。读取不完整、租约失效或修订变化时，系统保留上次完整结果。成员签名变化时读端等待匹配的结果。`metrics` 和 `resources` 仍依据相关账号完整上下文计算。[分批更新与队列检查](STATISTICS_RECOVERY.md) · [手气按需读取](PERSONAL_LUCK.md#概览与完整图鉴)
 
 详情见 [统计合同](STATS_OBSERVATION_CONTRACT.md) 与 [调度说明](STATISTICS_SCHEDULING.md)。指南仅存在于 Vite DEV 的 `/statistics-preview.html`，不属于生产业务路由。
 
@@ -91,7 +100,9 @@ v4.7.0 增加个人手气、高光和限定／复刻合并 UP 均抽；保障抽
 
 `save_file_history_rows` 优先匹配真实序号，随后对缺少真实序号的 kwer 或 XLSX 记录核对账号、区服、卡池、毫秒时间、星级和物品身份。`history.import_free_status_known` 保存免费属性是否明确。`file_history_import_matches` 约束同一上传中每条已有记录的消耗次数。
 
-缺少的卡池先保存，明细按每批最多 100 条串行写入。每批在同一事务内保存明细和回执，客户端核对新增、已存在及冲突数之和。重复提交同一批次可取回原回执。冲突或中断会保留预览，先前成功的批次可独立保留。补录另走工作台校验和原子提交，全部完成后请求刷新个人分析。
+开启后台导入时，浏览器向 `/api/account-gacha-data?mode=file-import` 上传规范化数据分片。完整接收后，独立文件服务重新校验输入，串行处理每批最多 100 条明细。`commit_file_import_batch` 在同一事务内检查租约、写入明细和回执、推进进度。失败重试从下一未确认批次继续。补录另走工作台校验与提交，保留前批成功结果。浏览器只查询本人任务摘要，收到结果后刷新个人数据。
+
+未启用后台导入或恢复旧前台草稿时，浏览器继续逐批提交并核对回执。两种路径共用数据库匹配规则，均不依赖官方记录抓取服务。
 
 工作台确认弹窗 portal 到 `document.body`，手机设置弹窗按动态视口和安全区限制高度并可滚动。设置删除入口取本机历史与账号快照 `recordCount` 的较大值，避免空的本机明细误禁用。格式、恢复及验证合同见 [文件导入说明](FILE_IMPORT_RELIABILITY.md)；补录口径见 [个人补录分析](PERSONAL_MANUAL_ANALYSIS.md)。
 

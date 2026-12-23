@@ -12,7 +12,7 @@ v4.6.4 已于 2026-10-09 发布，使用共享 JavaScript 引擎、完整历史�
 
 模拟器导出的文件可能同时包含继承的历史和后续模拟结果。备份真实记录时，请在桌面卡池页选择「导出卡池文件」。需要把手动补录一起备份时，选择站内 JSON。 [文件导入与恢复](FILE_IMPORT_RELIABILITY.md) · [AKEGF 导出](AKEGF.md#导出站内流水)
 
-12 月开发版在 `src/utils/dataImportFileParser.js` 中检查 JSON、以 TXT 保存的 JSON 和 CSV 中的模拟标记。识别出模拟器导出或明确标记为模拟的记录时，整份文件停止导入。真实 CSV 中 `isSimulated` 明确为 `false` 的记录仍可正常解析。该检查仅识别已知标记，文件来源另由用户核对。
+自 `90415d44` 起，正式站的 `src/utils/dataImportFileParser.js` 会检查 JSON、以 TXT 保存的 JSON 和 CSV 中的模拟标记。识别出模拟器导出或明确标记为模拟的记录时，整份文件停止导入。真实 CSV 中 `isSimulated` 明确为 `false` 的记录仍可正常解析。该检查仅识别已知标记，请同时核对文件来源。
 
 ## 状态与抽取
 

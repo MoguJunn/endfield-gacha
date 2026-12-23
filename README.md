@@ -19,6 +19,7 @@
 ## 可以做什么
 
 - **同步或迁入记录**。国服支持扫码或 Token，国际服使用 Token。已有文件可从「导入文件」核对并保存，支持 Endfield Gacha 0.8.0 工作簿、小助手高星 Excel、离愁轩 Wiki 和 endgacha.kwer.top 等格式。 [官方导入](docs/OFFICIAL_IMPORT.md) · [第三方迁入](docs/RESCUE_FILE_IMPORT.md)
+- **查看文件导入进度**。登录后确认普通文件，等到「文件已接收」再关闭页面。之后用同一网站账号打开数据工作台，可查看进度和结果。看到「将自动重试」时无需再次上传。 [中断后如何继续](docs/FILE_IMPORT_RELIABILITY.md#使用与恢复)
 - **截图与手动补录**。桌面和手机卡池页的「导入与补录」都可直接选择「小黑盒截图导入」。原图在浏览器识别，逐条核对后加入草稿。手动补录支持问卷、表单、JSON 和 AI 转换，保存前可按卡池时间线核对。 [工作台使用指南](docs/DATA_WORKBENCH.md)
 - **交换 AKEGF 档案**。支持 v1.1 会话预览与导出、v1.2 验签与私人原档保存。桌面端还可将能核对官方来源的站内流水签名导出为 v1.2。 [AKEGF 使用指南](docs/AKEGF.md) · [上游合作项目名录](https://www.akedata.wiki/?plugin=akegf&id=partners)
 - **查看个人分析**：了解抽数、出货、保底、资源与时间线，使用图鉴和分享卡回顾结果。
@@ -28,7 +29,7 @@
 
 网站于 **2026 年 1 月 28 日**首次接入官方抽卡记录导入，取每年的 **1 月 28 日**为[网站周年纪念日](docs/RECENT_DELIVERY_STATUS.md#官方导入与网站周年纪念日)。
 
-当前版本标识为 **v4.7.1**（`Build 2026.11.07`）。此后上线的工作台和 AKEGF 功能单独记在项目进展中。 [版本记录](docs/RELEASE_4.7.1.md) · [最近更新](docs/RECENT_DELIVERY_STATUS.md#akegf-接入与导入工作台更新) · [11 月活动结果](docs/REGULATION_LOTTERY_202611.md#开奖结果)
+当前版本标识为 **v4.7.1**（`Build 2026.11.07`）。[版本记录](docs/RELEASE_4.7.1.md) · [最近更新](docs/RECENT_DELIVERY_STATUS.md#后台文件导入与统计恢复) · [工作台与 AKEGF](docs/RECENT_DELIVERY_STATUS.md#akegf-接入与导入工作台更新) · [11 月活动结果](docs/REGULATION_LOTTERY_202611.md#开奖结果)
 
 ## 本地开发
 

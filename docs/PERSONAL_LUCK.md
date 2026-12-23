@@ -2,6 +2,12 @@
 
 桌面入口为 `/dashboard?view=overview`，手机入口为 `/m/overview`。两端使用同一套 `PersonalLuckOverview` / `PersonalLuckPanel`，从已有的、按登录用户隔离的 `personal_statistics` 快照读取结果。
 
+## 概览与完整图鉴
+
+打开概览时，`/api/stats?type=personal_statistics&view=luck` 通过数据库函数 `read_personal_luck_snapshot` 只取手气、账号和快照元数据。展开「更多统计与图鉴」后，再请求完整个人快照。展开失败可收起再试，无需重新导入。两种视图按登录用户、视图和统计版本分别缓存。
+
+`2026122008` 改变读取范围，沿用 `public-statistics-v6` 的个人统计任务和评分规则。个人分析 schema 7 使用另一条队列。遇到手气未刷新时，先查看个人统计快照的计算时间与待更新标记。[调度说明](STATISTICS_SCHEDULING.md#计算与读取)
+
 ## 数据与评分
 
 - 后台 `buildPersonalStatisticsSnapshot` 读取当前用户的完整历史、目录、补录和 `home_version_timeline`，生成附加字段 `luck`（载荷版本 1，计算版本 `calculationVersion=2`）。不会用浏览器已加载的一页记录代替完整历史。

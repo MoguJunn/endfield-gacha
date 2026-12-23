@@ -1,6 +1,6 @@
 # 数据库 Schema 与迁移指南
 
-新环境入口是 `baseline/000_complete_schema.sql`。当前基线包含 **242 项迁移**，覆盖 `archive/001_init_tables.sql` 至 `active/2026112913_akegf_official_history_evidence.sql`，包括锁文件固定的 `open-lottery` 建表迁移。`scripts/supabase-baseline-sources.mjs` 定义顺序，并从公开基线排除 `2026101404` 至 `2026101407` 四份本地私有迁移。可运行 `npm run test:supabase-baseline` 核对实际来源和内容。
+新环境入口是 `baseline/000_complete_schema.sql`。提交 `9c8eae94` 的公开基线包含 **254 项迁移**，覆盖 `archive/001_init_tables.sql` 至 `active/2026122012_statistics_pending_since.sql`，包括锁文件固定的 `open-lottery` 建表迁移。`scripts/supabase-baseline-sources.mjs` 定义顺序，并从公开基线排除 `2026101404` 至 `2026101407` 四份本地私有迁移。可运行 `npm run test:supabase-baseline` 核对实际来源和内容。
 
 ## 目录职责
 
@@ -24,7 +24,15 @@
 
 仓库内的历史迁移描述结构演变，不意味着每个文件都应在现有数据库重跑。初始目录种子 `manual/legacy/20260117_initial_catalog_seed.sql` 只用于旧 ID 对照。
 
-**开发中的 Android 登录**使用 `migrations/2026121101_android_oauth.sql` 新建的 `app_android_oauth_flows` 表，相关测试在 `tests/android-oauth.sql`。`7db33656` 对应的 242 项基线不含这份迁移。将该文件放入活跃迁移目录后，来源清单会增加到 243 项，旧基线的覆盖范围检查会失败。合入该功能时需同步生成和验证基线，并在升级已有环境前核对已执行的迁移。
+**开发中的 Android 登录**所用的 `2026121101_android_oauth.sql` 未包含在这 254 项中。若开发目录仅多出这份迁移，生成器会读到 255 项，静态检查会报告顺序或内容差异。验证已发布版本时使用对应提交的干净检出。合入该功能时再生成和验证基线。该编号早于现有末项，升级已有库时应单独核对执行记录。
+
+### 12 月导入和统计升级
+
+已有库先备份并验证归档可读，再按缺少的编号顺序升级。下面按用途列出变更，安装新库时直接使用完整基线。
+
+- `2026122001` 至 `2026122004` 批量匹配明细并保存回执，增加私有文件分片和任务队列。`PT409` 表示确定性业务冲突，对应 HTTP 409。区服来源失效或上传内容改变时应重新核对。官方导入跳过内容相同的更新，保留已确认数量和官方证据。[文件服务部署](../docs/FILE_IMPORT_RELIABILITY.md#部署与回退)
+- `2026122005` 至 `2026122007` 新增私有 `statistics_internal` 模式，按账号准备可重建的数据块与汇总，单独调度公共趋势。`2026122008` 提供[个人手气专用读取](../docs/PERSONAL_LUCK.md#概览与完整图鉴)。
+- `2026122009` 按缓存主键更新卡池和趋势，仅删除失效键。`2026122010`、`2026122011` 依次调整角色任务租约，最终为 15 分钟。`2026122012` 用 `statistics_jobs.pending_since` 记录首次未发布变更时间。已有未发布项以迁移时刻初始化，时间型总览仍以上次计算时间判断逾期。[统计服务与检查](../docs/STATISTICS_RECOVERY.md)
 
 ## 生成与验证
 
@@ -32,10 +40,14 @@
 npm run generate:supabase-baseline
 npm run test:supabase-baseline
 npm run test:supabase-baseline:smoke
+node scripts/verify-supabase-baseline-smoke.mjs --audit-repair
+node scripts/verify-supabase-baseline-smoke.mjs --audit-repair --upgrade
 npm run test:simulator-v2:sql
 ```
 
 前两条从归档与活跃迁移生成并核对覆盖内容，第三条在临时 PostgreSQL 中真实执行，需要可用的 Docker 环境。路径统一为 POSIX 格式，以兼容 Windows 和 Linux CI。
+
+`--audit-repair` 在隔离库执行修复、文件任务和统计恢复测试，包含 `tests/file-import-jobs.sql` 与 `tests/statistics-recovery.sql`。加上 `--upgrade` 验证带旧数据的升级路径。不要在生产库中执行测试夹具。
 
 模拟器专项 SQL 使用全新一次性 PostgreSQL 实例验证迁移、ACL/RLS、租约、版本和目录失效，默认 Docker；也可显式设置 `SIMULATOR_PG_BIN` 为本机 PostgreSQL 的绝对 bin 路径，创建独立集群后验证并停止。该脚本不会连接已有数据库，CI 已登记此项检查。
 

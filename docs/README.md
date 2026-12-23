@@ -4,7 +4,7 @@
 
 当前版本为 **v4.7.1 / Build 2026.11.07**，扫码导入、读取完整性与发布顺序见 [发布记录](RELEASE_4.7.1.md)。
 
-已发布功能核对至主站提交 `7db33656`，包括 AKEGF v1.1／v1.2、双端截图补录、文件保存回执和个人分析 schema 7。开发中的功能另列在 [12 月开发进展](RECENT_DELIVERY_STATUS.md#12-月开发进展)。
+已发布功能核对至主站提交 `9c8eae94`。[后台文件导入与统计恢复](RECENT_DELIVERY_STATUS.md#后台文件导入与统计恢复)记录 12 月的上线和验收范围。尚未发布的功能见 [12 月开发进展](RECENT_DELIVERY_STATUS.md#12-月开发进展)。
 
 ## 使用与项目进展
 
@@ -15,7 +15,7 @@
 - 已保存的内容需要撤回时，可在工作台先预览最近修改的影响范围。 [修改记录与撤回](ACCOUNT_DATA_REVISIONS.md)
 - 收到 AKEGF 文件或需要把本站记录带到其他工具时，可查阅版本、验签、私人原档和签名导出的使用范围。 [AKEGF 档案](AKEGF.md)
 - 第三方历史文件支持 Endfield Gacha 0.8.0 工作簿、endgacha.kwer.top、小助手高星 Excel 和离愁轩 Wiki。 [第三方迁入](RESCUE_FILE_IMPORT.md)
-- [文件导入、去重与失败恢复](FILE_IMPORT_RELIABILITY.md)：服务器保存进度、跨格式逐条匹配、草稿有效期、手机弹窗与删除入口。
+- [文件导入、去重与失败恢复](FILE_IMPORT_RELIABILITY.md)说明何时能关闭页面、怎样续传和核对结果。自建站请先看[后台导入部署与回退](FILE_IMPORT_RELIABILITY.md#部署与回退)。
 - [统计指标](STATS_OBSERVATION_CONTRACT.md)：单池／合池、首次样本、账号覆盖与未知数据的解释。
 - [个人手气与高光](PERSONAL_LUCK.md)：评价分档、最近三个版本、奖励跳号与后台快照更新。
 - [卡池与日历时间](POOL_SCHEDULE_MANAGEMENT.md)：武器池关联、重构期次、官方日期与缓存传播。
@@ -34,6 +34,7 @@
 - [认证与会话](AUTH_SECURITY_HARDENING.md)：身份归属、邮箱验证、凭据撤销与 provider 集成。
 - [浏览器认证锁](SUPABASE_AUTH_LOCK_FIX.md)：后台刷新与 SDK 升级验证。
 - [个人分析 Worker](PERSONAL_ANALYSIS_WORKER.md)、[统计快照调度](STATISTICS_SCHEDULING.md)：异步计算、部署与诊断。
+- [全服统计的分批更新与恢复](STATISTICS_RECOVERY.md)说明如何部署统计服务、区分待刷新和逾期、核对单池与合池数量，以及排查导入和统计队列。
 - 统计维护入口汇集观测口径、调度和首次指南的设计与实现。 [统计与指南维护索引](STATS_BRANCH_SCOPE.md)
 - [个人补录分析](PERSONAL_MANUAL_ANALYSIS.md)、[手动资料与全服隔离](MANUAL_DATA_STATISTICS_EXCLUSION.md)：已知量、垫抽连续性及统计资格。
 - [模拟器引擎](SIMULATOR_ENGINE.md)：统一水位、完整继承历史、增量资源、事务存档与版本迁移。
