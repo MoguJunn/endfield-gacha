@@ -52,7 +52,7 @@ describe('siteAuth', () => {
     mocks.createSupabaseAccessTokenClient.mockReturnValue(null);
     mocks.createSupabaseCompatAccessToken.mockReturnValue(null);
     mocks.checkAccountCredentialAllowed.mockResolvedValue({ ok: true, allowed: true });
-    mocks.loadActiveSiteSessionById.mockResolvedValue({ ok: true, active: true });
+    mocks.loadActiveSiteSessionById.mockResolvedValue({ ok: true, active: true, session: { id: 'session-1' } });
     mocks.loadSiteSession.mockResolvedValue(null);
   });
 
@@ -92,6 +92,7 @@ describe('siteAuth', () => {
       adminClient,
       callerClient,
       accessToken: token,
+      verifiedSiteSessionId: null,
     });
 
     expect(mocks.loadSiteSession).toHaveBeenCalledWith(adminClient, expect.objectContaining({
@@ -311,6 +312,7 @@ describe('siteAuth', () => {
     ).resolves.toMatchObject({
       ok: true,
       user: { id: 'user-1' },
+      verifiedSiteSessionId: 'session-1',
     });
     expect(mocks.loadActiveSiteSessionById).toHaveBeenCalledWith(expect.any(Object), {
       sessionId: 'session-1',

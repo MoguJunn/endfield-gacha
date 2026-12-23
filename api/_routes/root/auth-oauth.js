@@ -25,6 +25,16 @@ import {
 } from '../../_lib/oauthProviders.js';
 import { buildOAuthIdentityHashCandidates } from '../../_lib/identityHash.js';
 import {
+  androidOAuthCallbackUrl,
+  androidProviderCallbackPath,
+  checkAndroidLinkOwner,
+  getAndroidProviderConfig,
+  isAndroidOAuthRequest,
+  readAndroidOAuthFlow,
+  setAndroidOAuthHeaders,
+  stageAndroidOAuthExchange,
+} from '../../_lib/androidOAuth.js';
+import {
   applyCors,
   checkMemoryRateLimit,
   getRequesterKey,
@@ -340,29 +350,32 @@ export function createOAuthCallbackHandler(fallbackProvider) {
       }, env, req));
     }
 
+    const android = stateResult.payload.channel === 'android';
+    if (android) {
+      setAndroidOAuthHeaders(res);
+      if (provider !== fallbackProvider || !isAndroidOAuthRequest(req, androidProviderCallbackPath(provider))) {
+        return sendJsonError(res, 400, 'android_oauth_origin_invalid', 'Invalid Android OAuth callback origin.');
+      }
+    }
     const fallbackReturnTo = normalizeOAuthReturnTo(stateResult.payload.returnTo || '/', env, req);
+    let androidFlow;
+    const finish = ({ status = 'error', code: resultCode, returnTo = fallbackReturnTo }) => {
+      if (androidFlow) {
+        return redirect(res, androidOAuthCallbackUrl({ error: resultCode, state: androidFlow.state }));
+      }
+      if (android) return sendJsonError(res, 400, resultCode, 'Android OAuth callback could not be verified.');
+      return redirectWithOAuthResult(res, req, { returnTo, provider, status, code: resultCode, env });
+    };
     const transactionId = String(stateResult.payload.transactionId || '').trim();
     const secure = isSecureRequest(req, env);
     const browserBindingToken = readOAuthTransactionCookie(req, transactionId, { secure });
     if (!browserBindingToken) {
-      return redirectWithOAuthResult(res, req, {
-        returnTo: fallbackReturnTo,
-        provider,
-        status: 'error',
-        code: 'oauth_transaction_browser_mismatch',
-        env,
-      });
+      return finish({ code: 'oauth_transaction_browser_mismatch' });
     }
 
     const adminClient = getSupabaseAdminClient();
     if (!adminClient) {
-      return redirectWithOAuthResult(res, req, {
-        returnTo: fallbackReturnTo,
-        provider,
-        status: 'error',
-        code: 'oauth_session_unavailable',
-        env,
-      });
+      return finish({ code: 'oauth_session_unavailable' });
     }
 
     let transactionResult = null;
@@ -379,50 +392,48 @@ export function createOAuthCallbackHandler(fallbackProvider) {
       };
     }
     if (!transactionResult.ok) {
-      return redirectWithOAuthResult(res, req, {
-        returnTo: fallbackReturnTo,
-        provider,
-        status: 'error',
-        code: transactionResult.code || 'oauth_transaction_consume_failed',
-        env,
-      });
+      return finish({ code: transactionResult.code || 'oauth_transaction_consume_failed' });
     }
 
     clearOAuthTransactionCookie(res, transactionId, secure);
     const transaction = transactionResult.transaction;
+    if (Boolean(transaction.android_flow_id) !== android) {
+      return finish({ code: 'oauth_transaction_invalid' });
+    }
+    if (android) {
+      try {
+        const flow = await readAndroidOAuthFlow(adminClient, transaction.android_flow_id);
+        if (flow?.provider !== provider || flow.intent !== transaction.intent) {
+          return finish({ code: 'android_oauth_flow_invalid' });
+        }
+        androidFlow = flow;
+        if (flow.intent === 'link') {
+          const ownerError = await checkAndroidLinkOwner(adminClient, flow.started_owner, req, env);
+          if (ownerError) return finish({ code: ownerError });
+        }
+      } catch {
+        return finish({ code: 'android_session_unavailable' });
+      }
+    }
     const returnTo = normalizeOAuthReturnTo(transaction.return_to || fallbackReturnTo, env, req);
     const intent = normalizeOAuthIntent(transaction.intent);
     if (!intent) {
-      return redirectWithOAuthResult(res, req, {
-        returnTo,
-        provider,
-        status: 'error',
-        code: 'oauth_intent_invalid',
-        env,
-      });
+      return finish({ returnTo, code: 'oauth_intent_invalid' });
     }
 
     if (providerError) {
-      return redirectWithOAuthResult(res, req, {
+      return finish({
         returnTo,
-        provider,
         status: providerError === 'access_denied' ? 'cancelled' : 'error',
-        code: providerError,
-        env,
+        code: android && providerError !== 'access_denied' ? 'oauth_provider_error' : providerError,
       });
     }
 
     if (!code) {
-      return redirectWithOAuthResult(res, req, {
-        returnTo,
-        provider,
-        status: 'error',
-        code: 'oauth_code_missing',
-        env,
-      });
+      return finish({ returnTo, code: 'oauth_code_missing' });
     }
 
-    if (intent === 'link') {
+    if (intent === 'link' && !android) {
       const sessionResult = await loadOAuthLinkSession(adminClient, req, env);
       if (
         !sessionResult?.authenticated
@@ -439,15 +450,9 @@ export function createOAuthCallbackHandler(fallbackProvider) {
       }
     }
 
-    const config = getOAuthProviderConfig(provider, { env, req });
+    const config = android ? getAndroidProviderConfig(provider, env, req) : getOAuthProviderConfig(provider, { env, req });
     if (!config.ok) {
-      return redirectWithOAuthResult(res, req, {
-        returnTo,
-        provider,
-        status: 'disabled',
-        code: config.code,
-        env,
-      });
+      return finish({ returnTo, status: 'disabled', code: config.code });
     }
 
     try {
@@ -455,61 +460,53 @@ export function createOAuthCallbackHandler(fallbackProvider) {
         codeVerifier: transaction.pkce_code_verifier,
       });
       if (!tokenResult.ok) {
-        return redirectWithOAuthResult(res, req, {
-          returnTo,
-          provider,
-          status: 'error',
-          code: tokenResult.code,
-          env,
-        });
+        return finish({ returnTo, code: android ? 'oauth_token_exchange_failed' : tokenResult.code });
       }
 
       const profileResult = await fetchOAuthProfile(config, tokenResult);
       if (!profileResult.ok) {
-        return redirectWithOAuthResult(res, req, {
-          returnTo,
-          provider,
-          status: 'error',
-          code: profileResult.code,
-          env,
-        });
+        return finish({ returnTo, code: android ? 'oauth_profile_fetch_failed' : profileResult.code });
       }
 
       const profile = sanitizeOAuthProfile(profileResult.profile);
       if (!profile.subject) {
-        return redirectWithOAuthResult(res, req, {
-          returnTo,
-          provider,
-          status: 'error',
-          code: 'oauth_profile_subject_missing',
-          env,
-        });
+        return finish({ returnTo, code: 'oauth_profile_subject_missing' });
       }
 
       const identityHashes = buildOAuthIdentityHashCandidates(provider, profile.subject, env);
       if (!identityHashes.ok) {
-        return redirectWithOAuthResult(res, req, {
-          returnTo,
-          provider,
-          status: 'error',
-          code: identityHashes.code || 'oauth_identity_hash_key_missing',
-          env,
-        });
+        return finish({ returnTo, code: identityHashes.code || 'oauth_identity_hash_key_missing' });
       }
-      const subjectHash = identityHashes.current.hash;
-      const profileHash = hashOAuthProfile(profile);
+      const identity = {
+        profile,
+        subjectHash: identityHashes.current.hash,
+        subjectHashVersion: identityHashes.current.version,
+        previousSubjectHash: identityHashes.previous?.hash || '',
+        previousSubjectHashVersion: identityHashes.previous?.version || '',
+        legacySubjectHash: identityHashes.legacy?.hash || '',
+        legacySubjectHashVersion: identityHashes.legacy?.version || '',
+        profileHash: hashOAuthProfile(profile),
+      };
+
+      if (android) {
+        const location = await stageAndroidOAuthExchange(adminClient, androidFlow, {
+          ...identity,
+          profile: {
+            provider: profile.provider,
+            username: profile.username,
+            displayName: profile.displayName,
+            avatarUrl: profile.avatarUrl,
+            email: profile.email,
+            emailVerified: profile.emailVerified,
+          },
+        });
+        return location ? redirect(res, location) : finish({ code: 'android_oauth_flow_invalid' });
+      }
 
       try {
         if (intent === 'link') {
           const linkResult = await linkOAuthIdentityToSiteSession(adminClient, {
-            profile,
-            subjectHash,
-            subjectHashVersion: identityHashes.current.version,
-            previousSubjectHash: identityHashes.previous?.hash || '',
-            previousSubjectHashVersion: identityHashes.previous?.version || '',
-            legacySubjectHash: identityHashes.legacy?.hash || '',
-            legacySubjectHashVersion: identityHashes.legacy?.version || '',
-            profileHash,
+            ...identity,
             req,
             env,
             secret,
@@ -525,14 +522,7 @@ export function createOAuthCallbackHandler(fallbackProvider) {
         }
 
         const signInResult = await createOrLinkOAuthUserAndSession(adminClient, {
-          profile,
-          subjectHash,
-          subjectHashVersion: identityHashes.current.version,
-          previousSubjectHash: identityHashes.previous?.hash || '',
-          previousSubjectHashVersion: identityHashes.previous?.version || '',
-          legacySubjectHash: identityHashes.legacy?.hash || '',
-          legacySubjectHashVersion: identityHashes.legacy?.version || '',
-          profileHash,
+          ...identity,
           req,
           res,
           env,
@@ -558,11 +548,7 @@ export function createOAuthCallbackHandler(fallbackProvider) {
         });
       }
     } catch {
-      return redirect(res, appendOAuthResultParams(returnTo || '/', {
-        oauth_status: 'error',
-        oauth_provider: provider,
-        oauth_code: 'oauth_callback_failed',
-      }, env, req));
+      return finish({ returnTo, code: 'oauth_callback_failed' });
     }
   };
 }

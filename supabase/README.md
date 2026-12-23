@@ -1,6 +1,6 @@
 # 数据库 Schema 与迁移指南
 
-新环境入口是 `baseline/000_complete_schema.sql`。提交 `9c8eae94` 的公开基线包含 **254 项迁移**，覆盖 `archive/001_init_tables.sql` 至 `active/2026122012_statistics_pending_since.sql`，包括锁文件固定的 `open-lottery` 建表迁移。`scripts/supabase-baseline-sources.mjs` 定义顺序，并从公开基线排除 `2026101404` 至 `2026101407` 四份本地私有迁移。可运行 `npm run test:supabase-baseline` 核对实际来源和内容。
+新环境入口是 `baseline/000_complete_schema.sql`。当前完整基线包含 **255 项迁移**，覆盖 `archive/001_init_tables.sql` 至 `active/2026122012_statistics_pending_since.sql`，包括锁文件固定的 `open-lottery` 建表迁移。`scripts/supabase-baseline-sources.mjs` 定义顺序，并从公开基线排除 `2026101404` 至 `2026101407` 四份本地私有迁移。可运行 `npm run test:supabase-baseline` 核对实际来源和内容。
 
 ## 目录职责
 
@@ -24,7 +24,7 @@
 
 仓库内的历史迁移描述结构演变，不意味着每个文件都应在现有数据库重跑。初始目录种子 `manual/legacy/20260117_initial_catalog_seed.sql` 只用于旧 ID 对照。
 
-**开发中的 Android 登录**所用的 `2026121101_android_oauth.sql` 未包含在这 254 项中。若开发目录仅多出这份迁移，生成器会读到 255 项，静态检查会报告顺序或内容差异。验证已发布版本时使用对应提交的干净检出。合入该功能时再生成和验证基线。该编号早于现有末项，升级已有库时应单独核对执行记录。
+**Android 登录升级**所需的 `2026121101_android_oauth.sql` 已包含在 255 项基线中。已发布提交 `9c8eae94` 的 254 项基线缺少这份迁移，但两份基线末项相同。从该版本升级时，单独核对这份迁移的执行记录和实际表结构，确认缺失后再补齐。新建库使用 255 项基线后无需重复执行。两条路径均可用 `tests/android-oauth.sql` 在隔离库验证登录与会话行为。
 
 ### 12 月导入和统计升级
 

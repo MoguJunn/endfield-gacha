@@ -412,6 +412,7 @@ async function rotateSessionTokens(adminClient, {
   env,
   config,
   reason = 'session_refresh',
+  android = false,
 }) {
   const now = new Date();
   const secure = isSecureRequest(req, env);
@@ -429,8 +430,8 @@ async function rotateSessionTokens(adminClient, {
   const rotateQuery = adminClient.rpc('rotate_app_session_tokens', {
     p_session_id: sessionRow.id,
     p_expected_refresh_token_hash: expectedRefreshTokenHash,
-    p_new_session_token_hash: hashToken(sessionToken, config.secret, 'session'),
-    p_new_refresh_token_hash: hashToken(refreshToken, config.secret, 'refresh'),
+    p_new_session_token_hash: hashToken(sessionToken, config.secret, android ? 'android-session' : 'session'),
+    p_new_refresh_token_hash: hashToken(refreshToken, config.secret, android ? 'android-refresh' : 'refresh'),
     p_expires_at: expiresAt.toISOString(),
     p_idle_cutoff: new Date(now.getTime() - config.idleTtlSeconds * 1000).toISOString(),
   });
@@ -446,15 +447,17 @@ async function rotateSessionTokens(adminClient, {
     return null;
   }
 
-  appendSetCookieHeader(res, serializeCookie(config.sessionCookieName, sessionToken, {
-    maxAgeSeconds: config.sessionTtlSeconds,
-    secure,
-  }));
-  appendSetCookieHeader(res, serializeCookie(config.refreshCookieName, refreshToken, {
-    maxAgeSeconds: config.absoluteTtlSeconds,
-    secure,
-    path: '/api/auth/session',
-  }));
+  if (!android) {
+    appendSetCookieHeader(res, serializeCookie(config.sessionCookieName, sessionToken, {
+      maxAgeSeconds: config.sessionTtlSeconds,
+      secure,
+    }));
+    appendSetCookieHeader(res, serializeCookie(config.refreshCookieName, refreshToken, {
+      maxAgeSeconds: config.absoluteTtlSeconds,
+      secure,
+      path: '/api/auth/session',
+    }));
+  }
 
   await persistAuthAudit(adminClient, {
     userId: sessionRow.user_id,
@@ -472,6 +475,7 @@ async function rotateSessionTokens(adminClient, {
     ...rotatedSession,
     expires_at: expiresAt.toISOString(),
     last_seen_at: now.toISOString(),
+    ...(android ? { refreshToken } : {}),
   };
 }
 
@@ -779,6 +783,7 @@ async function upsertOAuthIdentity(adminClient, {
   legacySubjectHash = '',
   profileHash,
   secret,
+  startedOwner = null,
 }) {
   const email = profile?.provider === 'github'
     ? ''
@@ -799,6 +804,19 @@ async function upsertOAuthIdentity(adminClient, {
     disabled_at: null,
     metadata_redacted_json: sanitizeIdentityMetadata(profile),
   };
+  if (startedOwner) {
+    const { data, error } = await adminClient.rpc('link_android_oauth_identity', {
+      p_owner: startedOwner,
+      p_identity: identityPayload,
+      p_candidate_hashes: [previousSubjectHash, legacySubjectHash].filter(Boolean),
+    }).single();
+    if (error) {
+      const code = ['oauth_identity_already_linked', 'oauth_link_session_mismatch']
+        .find((candidate) => String(error.message).includes(candidate));
+      throw Object.assign(new Error(code || 'oauth_identity_link_failed'), { code });
+    }
+    return data;
+  }
   let claimedIdentity = null;
   if (subjectHashVersion) {
     if (typeof adminClient?.rpc !== 'function') {
@@ -952,6 +970,7 @@ export async function createSiteSession(adminClient, {
   res,
   env = readEnvironment(),
   provider = 'site_session',
+  androidLogin = null,
 } = {}) {
   const secure = isSecureRequest(req, env);
   const config = getSiteSessionConfig(env, { secure });
@@ -969,34 +988,43 @@ export async function createSiteSession(adminClient, {
   const absoluteExpiresAtMs = now.getTime() + config.absoluteTtlSeconds * 1000;
   const expiresAt = new Date(Math.min(expiresAtMs, absoluteExpiresAtMs));
   const absoluteExpiresAt = new Date(absoluteExpiresAtMs);
-  const { data, error } = await adminClient
-    .from('app_sessions')
-    .insert({
-      user_id: userId,
-      session_token_hash: hashToken(sessionToken, config.secret, 'session'),
-      refresh_token_hash: hashToken(refreshToken, config.secret, 'refresh'),
-      user_agent_hash: buildUserAgentHash(req, config.secret),
-      ip_prefix_hash: buildIpPrefixHash(req, config.secret),
-      last_seen_at: now.toISOString(),
-      expires_at: expiresAt.toISOString(),
-      absolute_expires_at: absoluteExpiresAt.toISOString(),
-    })
-    .select('*')
-    .single();
+  const row = {
+    user_id: userId,
+    session_token_hash: hashToken(sessionToken, config.secret, androidLogin ? 'android-session' : 'session'),
+    refresh_token_hash: hashToken(refreshToken, config.secret, androidLogin ? 'android-refresh' : 'refresh'),
+    user_agent_hash: buildUserAgentHash(req, config.secret),
+    ip_prefix_hash: buildIpPrefixHash(req, config.secret),
+    last_seen_at: now.toISOString(),
+    expires_at: expiresAt.toISOString(),
+    absolute_expires_at: absoluteExpiresAt.toISOString(),
+  };
+  const { data, error } = androidLogin
+    ? await adminClient.rpc('create_android_oauth_session', {
+      p_flow_created_at: androidLogin.flowCreatedAt,
+      p_identity: androidLogin.identity,
+      p_session: row,
+    }).maybeSingle()
+    : await adminClient.from('app_sessions').insert(row).select('*').single();
 
   if (error) {
+    if (androidLogin && error.message === 'android_account_unavailable') {
+      return { ok: false, code: 'android_account_unavailable' };
+    }
     return { ok: false, code: error.code || 'site_session_insert_failed', reason: error.message };
   }
+  if (androidLogin && !data?.id) return { ok: false, code: 'android_account_unavailable' };
 
-  appendSetCookieHeader(res, serializeCookie(config.sessionCookieName, sessionToken, {
-    maxAgeSeconds: config.sessionTtlSeconds,
-    secure,
-  }));
-  appendSetCookieHeader(res, serializeCookie(config.refreshCookieName, refreshToken, {
-    maxAgeSeconds: config.absoluteTtlSeconds,
-    secure,
-    path: '/api/auth/session',
-  }));
+  if (!androidLogin) {
+    appendSetCookieHeader(res, serializeCookie(config.sessionCookieName, sessionToken, {
+      maxAgeSeconds: config.sessionTtlSeconds,
+      secure,
+    }));
+    appendSetCookieHeader(res, serializeCookie(config.refreshCookieName, refreshToken, {
+      maxAgeSeconds: config.absoluteTtlSeconds,
+      secure,
+      path: '/api/auth/session',
+    }));
+  }
 
   await persistAuthAudit(adminClient, {
     userId,
@@ -1012,7 +1040,54 @@ export async function createSiteSession(adminClient, {
     session: data,
     expiresAt: expiresAt.toISOString(),
     absoluteExpiresAt: absoluteExpiresAt.toISOString(),
+    ...(androidLogin ? { refreshToken } : {}),
   };
+}
+
+export async function loadAndroidSessionUser(adminClient, userId) {
+  const [profile, authUser] = await Promise.all([
+    loadProfile(adminClient, userId),
+    loadAuthUserById(adminClient, userId),
+  ]);
+  if (!authUser?.id || new Date(authUser.banned_until).getTime() > Date.now()) {
+    return null;
+  }
+  return buildPublicUser({ userId, profile, authUser });
+}
+
+export async function refreshAndroidSession(adminClient, { refreshToken, req, env }) {
+  const config = getSiteSessionConfig(env);
+  if (!config.secret) return { ok: false, code: 'android_session_unavailable' };
+
+  const expectedRefreshTokenHash = hashToken(refreshToken, config.secret, 'android-refresh');
+  const sessionRow = await loadSessionByRefreshTokenHash(adminClient, expectedRefreshTokenHash, config);
+  if (!sessionRow) return { ok: false, code: 'android_refresh_invalid' };
+
+  const gate = await checkAccountCredentialAllowed(adminClient, sessionRow.user_id);
+  if (!gate.ok) return { ok: false, code: 'android_session_unavailable' };
+  if (!gate.allowed) return { ok: false, code: gate.code };
+
+  const user = await loadAndroidSessionUser(adminClient, sessionRow.user_id);
+  if (!user) return { ok: false, code: 'android_refresh_invalid' };
+
+  const session = await rotateSessionTokens(adminClient, {
+    sessionRow, expectedRefreshTokenHash, req, env, config, android: true,
+  });
+  return session
+    ? { ok: true, session, user, refreshToken: session.refreshToken }
+    : { ok: false, code: 'android_refresh_invalid' };
+}
+
+export async function revokeAndroidSession(adminClient, { refreshToken, env }) {
+  const secret = getSiteSessionSecret(env);
+  if (!secret) return { ok: false };
+
+  const { error } = await adminClient.rpc('revoke_app_session_by_token_hashes', {
+    p_session_token_hash: null,
+    p_refresh_token_hash: hashToken(refreshToken, secret, 'android-refresh'),
+    p_reason: 'android_logout',
+  });
+  return { ok: !error };
 }
 
 export async function createSiteSessionFromBearer(adminClient, {
@@ -1439,6 +1514,7 @@ export async function createOrLinkOAuthUserAndSession(adminClient, {
   res,
   env = readEnvironment(),
   secret = getSiteSessionSecret(env),
+  androidFlowCreatedAt = null,
 } = {}) {
   if (!adminClient?.from) {
     return { ok: false, code: 'admin_client_unavailable' };
@@ -1512,7 +1588,7 @@ export async function createOrLinkOAuthUserAndSession(adminClient, {
       }
       throw error;
     }
-  } else {
+  } else if (!androidFlowCreatedAt) {
     identity = await upsertOAuthIdentity(adminClient, {
       userId: identity.user_id,
       profile,
@@ -1528,6 +1604,15 @@ export async function createOrLinkOAuthUserAndSession(adminClient, {
   const userId = identity?.user_id || authUser?.id;
   if (!authUser && userId) {
     authUser = await loadAuthUserById(adminClient, userId);
+  }
+  if (androidFlowCreatedAt) {
+    if (!authUser?.id || new Date(authUser.banned_until).getTime() > Date.now()) {
+      return { ok: false, code: 'android_account_unavailable' };
+    }
+    const gate = await checkAccountCredentialAllowed(adminClient, userId);
+    if (!gate.ok || !gate.allowed) {
+      return { ok: false, code: gate.ok ? gate.code : 'android_session_unavailable' };
+    }
   }
   const existingProfile = await loadProfile(adminClient, userId);
   const profileRow = existingProfile
@@ -1545,6 +1630,16 @@ export async function createOrLinkOAuthUserAndSession(adminClient, {
     res,
     env,
     provider: profile.provider,
+    androidLogin: androidFlowCreatedAt ? {
+      flowCreatedAt: androidFlowCreatedAt,
+      identity: {
+        id: identity.id,
+        provider: profile.provider,
+        subjectHash,
+        subjectHashVersion,
+        candidateHashes: [previousSubjectHash, legacySubjectHash].filter(Boolean),
+      },
+    } : null,
   });
 
   if (!sessionResult.ok) {
@@ -1584,6 +1679,7 @@ export async function createOrLinkOAuthUserAndSession(adminClient, {
     profile: profileRow,
     session: sessionResult.session,
     created,
+    ...(androidFlowCreatedAt ? { refreshToken: sessionResult.refreshToken } : {}),
   };
 }
 
@@ -1597,6 +1693,7 @@ export async function linkOAuthIdentityToSiteSession(adminClient, {
   req,
   env = readEnvironment(),
   secret = getSiteSessionSecret(env),
+  startedOwner = null,
 } = {}) {
   if (!adminClient?.from) {
     return { ok: false, code: 'admin_client_unavailable' };
@@ -1608,7 +1705,10 @@ export async function linkOAuthIdentityToSiteSession(adminClient, {
     return { ok: false, code: 'oauth_identity_invalid' };
   }
 
-  const sessionResult = await loadSiteSession(adminClient, {
+  const sessionResult = startedOwner ? {
+    authenticated: true,
+    user: await loadAndroidSessionUser(adminClient, startedOwner.userId),
+  } : await loadSiteSession(adminClient, {
     req,
     env,
     touch: true,
@@ -1661,6 +1761,7 @@ export async function linkOAuthIdentityToSiteSession(adminClient, {
     legacySubjectHash,
     profileHash,
     secret,
+    startedOwner,
   });
 
   await persistAuthAudit(adminClient, {
@@ -1687,6 +1788,7 @@ export async function unlinkSiteAuthIdentity(adminClient, {
   req,
   env = readEnvironment(),
   secret = getSiteSessionSecret(env),
+  startedOwner = null,
 } = {}) {
   if (!adminClient?.from) {
     return { ok: false, code: 'admin_client_unavailable' };
@@ -1695,7 +1797,10 @@ export async function unlinkSiteAuthIdentity(adminClient, {
     return { ok: false, code: 'site_session_secret_missing' };
   }
 
-  const sessionResult = await loadSiteSession(adminClient, {
+  const sessionResult = startedOwner ? {
+    authenticated: true,
+    user: { id: startedOwner.userId },
+  } : await loadSiteSession(adminClient, {
     req,
     env,
     touch: true,
@@ -1732,10 +1837,15 @@ export async function unlinkSiteAuthIdentity(adminClient, {
   let data = null;
   let error = null;
   if (typeof adminClient?.rpc === 'function') {
-    const unlinkQuery = adminClient.rpc('unlink_oauth_identity_atomically', {
-      p_user_id: sessionResult.user.id,
-      p_identity_id: identity.id,
-    });
+    const unlinkQuery = startedOwner
+      ? adminClient.rpc('unlink_android_oauth_identity', {
+        p_owner: startedOwner,
+        p_identity_id: identity.id,
+      })
+      : adminClient.rpc('unlink_oauth_identity_atomically', {
+        p_user_id: sessionResult.user.id,
+        p_identity_id: identity.id,
+      });
     const rpcResult = typeof unlinkQuery?.maybeSingle === 'function'
       ? await unlinkQuery.maybeSingle()
       : await unlinkQuery;
@@ -1747,6 +1857,7 @@ export async function unlinkSiteAuthIdentity(adminClient, {
         'oauth_identity_not_found',
         'oauth_identity_forbidden',
         'oauth_last_login_method',
+        'oauth_link_session_mismatch',
         'oauth_identity_unlink_failed',
       ].find((candidate) => message.includes(candidate));
       if (code === 'oauth_last_login_method') {

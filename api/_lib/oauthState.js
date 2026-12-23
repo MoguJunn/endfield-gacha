@@ -211,6 +211,7 @@ export async function persistOAuthTransaction(adminClient, {
   pkceCodeVerifier,
   startedSessionId = null,
   startedUserId = null,
+  androidFlowId = null,
   now = Date.now(),
   ttlMs = STATE_TTL_MS,
 } = {}) {
@@ -232,6 +233,7 @@ export async function persistOAuthTransaction(adminClient, {
     pkce_code_verifier: String(pkceCodeVerifier || '').trim(),
     started_session_id: startedSessionId || null,
     started_user_id: startedUserId || null,
+    ...(androidFlowId ? { android_flow_id: androidFlowId } : {}),
     created_at: new Date(Number(now)).toISOString(),
     expires_at: new Date(Number(now) + Number(ttlMs)).toISOString(),
   };
@@ -241,7 +243,7 @@ export async function persistOAuthTransaction(adminClient, {
     || !row.provider
     || !row.browser_binding_hash
     || !row.pkce_code_verifier
-    || (normalizedIntent === 'link' && (!row.started_session_id || !row.started_user_id))
+    || (normalizedIntent === 'link' && !androidFlowId && (!row.started_session_id || !row.started_user_id))
   ) {
     return { ok: false, code: 'oauth_transaction_invalid' };
   }
@@ -320,6 +322,7 @@ export function createOAuthState({
   returnTo = '/',
   intent = 'login',
   transactionId = randomUUID(),
+  channel,
   now = Date.now(),
   ttlMs = STATE_TTL_MS,
 } = {}, {
@@ -336,6 +339,7 @@ export function createOAuthState({
     intent: String(intent || 'login').trim().toLowerCase(),
     returnTo: normalizeOAuthReturnTo(returnTo, env, req),
     transactionId: String(transactionId || '').trim(),
+    ...(channel ? { channel } : {}),
     nonce: randomBytes(16).toString('base64url'),
     createdAt: Number(now),
     expiresAt: Number(now) + ttlMs,

@@ -1,4 +1,5 @@
 import React from 'react';
+import { useLocation } from 'react-router-dom';
 import { BarChart3, BookOpen, Cloud, Globe, Layers, User } from 'lucide-react';
 import usePoolStore from '../../stores/usePoolStore';
 import useHistoryStore from '../../stores/useHistoryStore';
@@ -376,10 +377,12 @@ function MobileStatsView({ lockedDataSource = null, scheduledSummary, scheduledC
   );
 }
 
-export default function MobileStatisticsWorkspace() {
+export default function MobileStatisticsWorkspace({ onOpenPool }) {
+  const { search } = useLocation();
+  const poolId = new URLSearchParams(search).get('poolId');
   return (
     <div data-testid="mobile-statistics-scroll" className="min-h-0 w-full flex-1 overflow-y-auto overflow-x-hidden pb-[calc(5rem+env(safe-area-inset-bottom))]">
-      <PoolStatisticsWorkspace mobile overview={(source, snapshot) => <MobileStatsView lockedDataSource={source}
+      <PoolStatisticsWorkspace key={poolId || ''} initialPoolId={poolId} onOpenPool={onOpenPool} mobile overview={(source, snapshot) => <MobileStatsView lockedDataSource={source}
         scheduledSummary={source === 'local' ? snapshot?.summary ?? null : undefined} scheduledCatalogs={source === 'local' ? snapshot?.catalogs ?? null : undefined} />} />
     </div>
   );

@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "icu.mogujun.endfield.gacha",
+      "sha256_cert_fingerprints": [
+        "BE:77:3C:4D:A1:BA:A5:30:90:53:4F:3A:D1:D7:24:89:83:1B:F0:D4:F5:C2:DD:8D:0B:54:A2:B3:78:42:EE:3D"
+      ]
+    }
+  }
+]

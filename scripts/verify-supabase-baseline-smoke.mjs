@@ -101,6 +101,7 @@ CREATE TABLE IF NOT EXISTS auth.users (
   created_at TIMESTAMPTZ DEFAULT now(),
   updated_at TIMESTAMPTZ DEFAULT now(),
   last_sign_in_at TIMESTAMPTZ,
+  banned_until TIMESTAMPTZ,
   deleted_at TIMESTAMPTZ,
   is_sso_user BOOLEAN DEFAULT false
 );
@@ -1816,7 +1817,7 @@ async function main() {
     );
 
     if (auditRepairOnly) {
-      const testSql = (await Promise.all(['four-round-audit-repairs.sql', 'file-import-jobs.sql', 'statistics-recovery.sql'].map(name =>
+      const testSql = (await Promise.all(['android-oauth.sql', 'four-round-audit-repairs.sql', 'file-import-jobs.sql', 'statistics-recovery.sql'].map(name =>
         readFile(path.join(projectRoot, 'supabase', 'tests', name), 'utf8')))).join('\n');
       const populatedUpgrade = upgrade ? `
         INSERT INTO auth.users(id,email) VALUES ('00000000-0000-0000-0000-000000000211','upgrade@example.test');

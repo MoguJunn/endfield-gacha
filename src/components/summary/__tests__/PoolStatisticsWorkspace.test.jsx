@@ -67,6 +67,23 @@ describe('real statistics workspace', () => {
     expect(screen.getByText('overview')).toBeInTheDocument();
   });
 
+  it('honors a mobile banner link before the catalog and opens details for that pool', async () => {
+    const onOpenPool = vi.fn();
+    const observations = buildStoredPoolObservations({ history: [], poolId: 'q' });
+    fetch.mockImplementation(async (url) => {
+      const params = new URL(url, 'https://example.test').searchParams;
+      if (params.get('type') === 'pool_observations') {
+        expect(params.get('poolId')).toBe('q');
+        return response({ poolId: 'q', observations, meta: { availability: 'ready' } });
+      }
+      return response({ pools: [{ id: 'p', name: '卡池 P', type: 'limited' }, { id: 'q', name: '卡池 Q', type: 'limited' }] });
+    });
+    render(<PoolStatisticsWorkspace mobile initialPoolId="q" onOpenPool={onOpenPool} />);
+    expect(await screen.findByTestId('chart-source')).toHaveTextContent('q:0');
+    fireEvent.click(await screen.findByRole('button', { name: '卡池详情' }));
+    expect(onOpenPool).toHaveBeenCalledWith('q');
+  });
+
   it('does not load private history for a signed-out user', async () => {
     render(<PoolStatisticsWorkspace lockedDataSource="local" />);
     expect(screen.getByText('登录后读取你已保存的账号与抽卡记录。')).toBeTruthy();

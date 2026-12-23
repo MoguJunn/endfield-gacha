@@ -20,6 +20,7 @@ const SummerLotteryOperatorPage = lazy(() => import('../../components/admin/Summ
 const MobileDrawer = lazy(() => import('../components/MobileDrawer'));
 const AuthModal = lazy(() => import('../../AuthModal'));
 const MobileHomePageView = lazy(() => import('../views/MobileHomeView.jsx'));
+const MobileBannerDetail = lazy(() => import('../views/MobileBannerDetail.jsx'));
 const HomeLandingDemo = import.meta.env.DEV ? lazy(() => import('../../components/home/HomeLandingDemo.jsx')) : null;
 const HomeLandingHeader = import.meta.env.DEV ? lazy(() => import('../../components/home/HomeLandingHeader.jsx')) : null;
 const MobileDashboardView = lazy(() => import('../views/MobileDashboardView'));
@@ -58,6 +59,21 @@ function MobileLayout({ onOAuthSessionSynced, onRetryPersonalData }) {
   const isSuperAdmin = userRole === 'super_admin';
   const isResolvingRole = !authResolved || (Boolean(user) && userRole === null);
   const isHomeSubpage = /^\/m\/(announcements|mechanics|roadmap)$/u.test(location.pathname);
+  const detailId = new URLSearchParams(location.search).get('banner');
+  function openBanner(id) {
+    const params = new URLSearchParams(location.search);
+    params.set('banner', id);
+    navigate({ search: params.toString(), hash: location.hash }, { state: { ...location.state, bannerOpenedHere: true }, preventScrollReset: true });
+  }
+  function closeBanner() {
+    if (location.state?.bannerOpenedHere) {
+      navigate(-1);
+      return;
+    }
+    const params = new URLSearchParams(location.search);
+    params.delete('banner');
+    navigate({ search: params.toString(), hash: location.hash }, { state: location.state, replace: true, preventScrollReset: true });
+  }
   const {
     notifications: durableNotifications,
     unreadCount: durableUnreadCount,
@@ -76,7 +92,7 @@ function MobileLayout({ onOAuthSessionSynced, onRetryPersonalData }) {
   });
 
   useEffect(() => {
-    if (activeTab === 'home' && !isHomeSubpage && location.pathname !== getMobilePathForTab('home')) {
+    if (activeTab === 'home' && !isHomeSubpage && location.pathname.replace(/\/+$/u, '') !== getMobilePathForTab('home')) {
       navigate(getMobilePathForTab('home'), { replace: true });
     }
   }, [activeTab, isHomeSubpage, location.pathname, navigate]);
@@ -91,7 +107,7 @@ function MobileLayout({ onOAuthSessionSynced, onRetryPersonalData }) {
         <Suspense fallback={<MobileRouteFallback label={t('common.loading')} />}>
           <Routes>
             <Route path="data-workbench" element={<DataWorkbenchPage />} />
-            <Route index element={previewHome ? <HomeLandingDemo mobile /> : <MobileHomePageView />} />
+            <Route index element={previewHome ? <HomeLandingDemo mobile /> : <MobileHomePageView onOpenPool={openBanner} />} />
             <Route path="announcements" element={<MobileAnnouncementsView />} />
             <Route path="mechanics" element={<MobileMechanicsView />} />
             <Route path="roadmap" element={<MobileRoadmapView />} />
@@ -112,7 +128,7 @@ function MobileLayout({ onOAuthSessionSynced, onRetryPersonalData }) {
               )}
             />
             {/* 全服统计独立于个人分析快照，切到个人数据时由统计工作区按账号读取。 */}
-            <Route path="stats" element={<MobileStatsView />} />
+            <Route path="stats" element={<MobileStatsView onOpenPool={openBanner} />} />
             <Route path="summary" element={<Navigate to={getMobilePathForTab('overview')} replace />} />
             <Route path="dashboard" element={<Navigate to={getMobilePathForTab('details')} replace />} />
             <Route path="simulator" element={<MobileSimulatorView />} />
@@ -154,6 +170,10 @@ function MobileLayout({ onOAuthSessionSynced, onRetryPersonalData }) {
           </Routes>
         </Suspense>
       </main>
+
+      {detailId && /^\/m(?:\/stats)?\/?$/u.test(location.pathname) && (
+        <Suspense fallback={null}><MobileBannerDetail key={detailId} poolId={detailId} onClose={closeBanner} /></Suspense>
+      )}
 
       <MobileTabBar activeTab={activeTab} onSelect={(tab) => navigate(getMobilePathForTab(tab))} />
 

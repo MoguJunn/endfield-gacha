@@ -21,16 +21,17 @@ import './poolStatisticsWorkspace.css';
 const EMPTY_PRIVATE_DATA = { data: null, error: false, meta: null };
 
 // Public filters survive sign-in. Private results must unmount on every owner change.
-export default function PoolStatisticsWorkspace({ lockedDataSource = null, mobile = false, overview = null }) {
+export default function PoolStatisticsWorkspace({ lockedDataSource = null, mobile = false, overview = null, initialPoolId = null, onOpenPool }) {
   const user = useAuthStore((state) => state.user);
   const [sourceChoice, setSourceChoice] = useState('global');
   const source = lockedDataSource || sourceChoice;
   const sessionKey = source === 'global' ? 'global' : `local:${user?.id || 'guest'}`;
   return <StatisticsSession key={sessionKey} user={user} source={source} mobile={mobile}
-    sourceLocked={Boolean(lockedDataSource)} onSourceChange={setSourceChoice} overview={overview} />;
+    sourceLocked={Boolean(lockedDataSource)} onSourceChange={setSourceChoice} overview={overview}
+    initialPoolId={initialPoolId} onOpenPool={onOpenPool} />;
 }
 
-function StatisticsSession({ user, source, mobile, sourceLocked, onSourceChange, overview }) {
+function StatisticsSession({ user, source, mobile, sourceLocked, onSourceChange, overview, initialPoolId, onOpenPool }) {
   const { isEnglish, locale } = useI18n();
   const { isDark } = useTheme();
   const t = (zh, en) => isEnglish ? en : zh;
@@ -45,7 +46,8 @@ function StatisticsSession({ user, source, mobile, sourceLocked, onSourceChange,
   const overviewCatalogMeta = useAppStore((state) => state.globalStats?.characterCatalog?.meta);
   const fetchGlobalStats = useAppStore((state) => state.fetchGlobalStats);
   const [catalog, setCatalog] = useState({ pools: [], error: false });
-  const [scopeChoice, setScopeChoice] = useState(null);
+  const [scopeChoice, setScopeChoice] = useState(() => source === 'global' && /^[\w-]{1,160}$/u.test(initialPoolId || '')
+    ? { kind: 'pool', poolId: initialPoolId } : null);
   const [accountKey, setAccountKey] = useState('');
   const [globalCounts, setGlobalCounts] = useState({});
   const [tab, setTab] = useState('observed');
@@ -98,9 +100,9 @@ function StatisticsSession({ user, source, mobile, sourceLocked, onSourceChange,
     [source, pools, personalScope]);
   const defaultPool = availablePools.find((pool) => pool.id === currentPoolId)
     || availablePools.find((pool) => pool.type === 'limited' && new Date(pool.start_time || 0).getTime() <= openedAt) || availablePools[0];
-  const pool = pools.find((item) => scopeChoice?.kind === 'pool' && item.id === scopeChoice.poolId) || defaultPool;
+  const pool = scopeChoice?.kind === 'pool' ? pools.find((item) => item.id === scopeChoice.poolId) : defaultPool;
   const group = scopeChoice?.kind === 'group' ? getStatisticsGroup(scopeChoice.groupKey) : null;
-  const scope = group ? scopeChoice : { kind: 'pool', poolId: pool?.id || '' };
+  const scope = group ? scopeChoice : { kind: 'pool', poolId: pool?.id || (scopeChoice?.kind === 'pool' ? scopeChoice.poolId : '') };
   const poolId = scope.kind === 'pool' ? scope.poolId : '';
   const groupKey = group?.key || '';
   const scopeKey = group ? `group:${groupKey}` : `pool:${poolId}`;
@@ -186,9 +188,12 @@ function StatisticsSession({ user, source, mobile, sourceLocked, onSourceChange,
       <div className="ex-workspace-content">
         <header className="ex-heading ex-report-heading"><div className="ex-heading-icon"><BarChart3 size={22} /></div><div><span className="ex-report-eyebrow">{t('寻访数据档案', 'RECRUITMENT ARCHIVE')}</span><h1>{t('分卡池详细统计', 'Banner detail statistics')}</h1></div><span className="ex-report-source">{source === 'global' ? <Cloud size={14} /> : <User size={14} />}{source === 'global' ? t('全服数据', 'Community') : t('我的数据', 'My records')}<StatisticsInfo label={t('统计范围说明', 'Statistics eligibility')}>{eligibilityNote}</StatisticsInfo></span></header>
         <nav className="ex-tabs" aria-label={t('统计内容', 'Statistics content')}>
-          <button aria-pressed={tab === 'observed'} onClick={() => setTab('observed')}>{t('真实记录图表', 'Record statistics')}</button><button aria-pressed={tab === 'theory'} disabled={Boolean(group)} title={group ? t('请选择具体卡池查看理论预测', 'Select a banner for theoretical prediction') : undefined} onClick={() => setTab('theory')}>{t('理论预测', 'Theoretical prediction')}</button>
-          {overview && <button aria-pressed={tab === 'overview'} onClick={() => setTab('overview')}>{t('综合概览与图鉴', 'Overview and catalog')}</button>}
+          {mobile && overview && <button aria-pressed={tab === 'overview'} onClick={() => setTab('overview')}>{t('概览与图鉴', 'Overview & catalog')}</button>}
+          <button aria-pressed={tab === 'observed'} onClick={() => setTab('observed')}>{mobile ? t('观测', 'Observed') : t('真实记录图表', 'Record statistics')}</button><button aria-pressed={tab === 'theory'} disabled={Boolean(group)} title={group ? t('请选择具体卡池查看理论预测', 'Select a banner for theoretical prediction') : undefined} onClick={() => setTab('theory')}>{t('理论预测', 'Theoretical prediction')}</button>
+          {!mobile && overview && <button aria-pressed={tab === 'overview'} onClick={() => setTab('overview')}>{t('综合概览与图鉴', 'Overview and catalog')}</button>}
         </nav>
+        {source === 'global' && pool && !group && onOpenPool && <button type="button" className="ex-refresh"
+          onClick={() => onOpenPool(pool.id)}>{t('卡池详情', 'Banner details')}</button>}
         {!guest && <div className="ex-freshness" role="status">
           <span><Clock3 size={12} aria-hidden="true" />{tab === 'overview' && source === 'global' ? t('概览更新于', 'Overview updated') : t('更新于', 'Updated')} {date(freshness?.updatedAt)}</span>
           {tab === 'overview' && source === 'global' && <span>{t('图鉴更新于', 'Catalog updated')} {date(overviewCatalogMeta?.updatedAt)}</span>}

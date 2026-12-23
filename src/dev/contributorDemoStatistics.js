@@ -59,7 +59,7 @@ export function getContributorDemoPersonalStatistics() {
 
 export function getContributorDemoPublicStatistics(type, scope) {
   const { data, meta } = getStatistics();
-  if (type === 'pools') return structuredClone({ success: true, data: { pools: data.pools } });
+  if (type === 'pools' || type === 'pool_catalog') return structuredClone({ success: true, data: { pools: data.pools } });
   if (type === 'pool_counts') return { success: true, data: { counts: Object.fromEntries(
     data.pools.map((pool) => [pool.id, data.scopes[''][pool.id].total])
   ) } };

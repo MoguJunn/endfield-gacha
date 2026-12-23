@@ -58,7 +58,8 @@ async function serveStatic(req, res, root, pathname) {
   if (!['GET', 'HEAD'].includes(req.method)) return res.status(405).end();
   let relative;
   try { relative = decodeURIComponent(pathname); } catch { return res.status(400).end(); }
-  if (relative.includes('\0') || relative.split(/[\\/]/).some(part => part.startsWith('.') && part !== '')) {
+  const isAndroidAssetLinks = relative === '/.well-known/assetlinks.json';
+  if (relative.includes('\0') || (!isAndroidAssetLinks && relative.split(/[\\/]/).some(part => part.startsWith('.')))) {
     return res.status(404).end();
   }
   let file = path.resolve(root, `.${relative}`);
@@ -95,6 +96,10 @@ export function createStandaloneServer({ handler, staticRoot, version = 'unknown
       if (url.pathname === '/healthz') {
         res.setHeader('Cache-Control', 'no-store');
         return res.json({ ok: true, version });
+      }
+      if (url.pathname === '/auth/android/callback') {
+        req.url = `/api/auth/android/callback${url.search}`;
+        url.pathname = '/api/auth/android/callback';
       }
       if (url.pathname.startsWith('/api/')) {
         res.setHeader('Cache-Control', 'no-store');

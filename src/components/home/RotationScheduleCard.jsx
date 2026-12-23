@@ -40,7 +40,7 @@ function isSchedulePoolActive(pool, now) {
   return !Number.isNaN(start.getTime()) && now >= start && (!end || now < end);
 }
 
-const RotationScheduleCard = React.memo(function RotationScheduleCard({ poolSchedule, versionSections, now }) {
+const RotationScheduleCard = React.memo(function RotationScheduleCard({ poolSchedule, versionSections, now, onOpenPool }) {
   const { t, formatDateTime, locale } = useI18n();
   const scrollContainerRef = useRef(null);
   const focusItemRef = useRef(null);
@@ -316,6 +316,10 @@ const RotationScheduleCard = React.memo(function RotationScheduleCard({ poolSche
                   ? tt('home.rotation.endLabel.openEnded', 'Before Version Update Maintenance')
                   : pool.endLabel || tt('home.rotation.endLabel.openEnded', 'Before Version Update Maintenance')}</time>
           </div>
+          {onOpenPool && (poolData.pool_id || poolData.id) && <button type="button" className="mt-2 min-h-11 self-start text-left font-bold underline underline-offset-4"
+            aria-label={`${tt('卡池详情', 'Banner details')} · ${localizedPoolName}`} onClick={() => onOpenPool(poolData.pool_id || poolData.id)}>
+            {tt('卡池详情', 'Banner details')}
+          </button>}
         </div>
         {showConnector && <div className="w-6 h-px shrink-0 bg-zinc-200 dark:bg-zinc-800"></div>}
       </React.Fragment>

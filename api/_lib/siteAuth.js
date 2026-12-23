@@ -103,6 +103,7 @@ export async function resolveBearerRequestUser(req, {
   const tokenPayload = decodeJwtPayload(token);
   const isSiteSessionCompatToken = tokenPayload?.app_metadata?.provider === 'site_session'
     && tokenPayload?.user_metadata?.site_session === true;
+  let verifiedSiteSessionId = null;
   if (isSiteSessionCompatToken) {
     const sessionBinding = String(tokenPayload?.session_binding || '').trim();
     const legacySessionId = String(tokenPayload?.session_id || '').trim();
@@ -142,6 +143,7 @@ export async function resolveBearerRequestUser(req, {
         code: 'site_session_revoked',
       };
     }
+    verifiedSiteSessionId = activeSession.session.id;
   } else {
     const sourceAuthSessionId = String(tokenPayload?.session_id || '').trim();
     const issuedAt = Number(tokenPayload?.iat || 0);
@@ -193,6 +195,7 @@ export async function resolveBearerRequestUser(req, {
     callerClient,
     accessToken: token,
     bearerTokenKind: isSiteSessionCompatToken ? 'site_session_compat' : 'native_supabase',
+    verifiedSiteSessionId,
     sourceAuthSessionId: String(tokenPayload?.session_id || '').trim(),
     bearerIssuedAt: Number(tokenPayload?.iat || 0),
     bearerExpiresAt: Number(tokenPayload?.exp || 0),

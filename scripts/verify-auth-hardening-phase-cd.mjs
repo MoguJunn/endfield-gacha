@@ -69,6 +69,7 @@ CREATE TABLE auth.users (
   encrypted_password TEXT,
   phone TEXT,
   is_anonymous BOOLEAN NOT NULL DEFAULT FALSE,
+  is_sso_user BOOLEAN NOT NULL DEFAULT FALSE,
   invited_at TIMESTAMPTZ,
   confirmation_sent_at TIMESTAMPTZ,
   last_sign_in_at TIMESTAMPTZ,
@@ -76,6 +77,7 @@ CREATE TABLE auth.users (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   banned_until TIMESTAMPTZ,
+  deleted_at TIMESTAMPTZ,
   role TEXT NOT NULL DEFAULT 'authenticated',
   raw_app_meta_data JSONB DEFAULT '{}'::jsonb,
   raw_user_meta_data JSONB DEFAULT '{}'::jsonb
@@ -1562,6 +1564,14 @@ async function main() {
     await run('docker', ['exec', '-i', containerName, 'psql', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres'], {
       input: baselineSql,
     });
+    if (process.argv.includes('--android-only')) {
+      const tests = await readFile(path.join(projectRoot, 'supabase/tests/android-oauth.sql'), 'utf8');
+      await run('docker', ['exec', '-i', containerName, 'psql', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres'], {
+        input: tests,
+      });
+      console.log('android_oauth_migration_and_contract=ok');
+      return;
+    }
     const verification = await run(
       'docker',
       ['exec', '-i', containerName, 'psql', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres', '-At'],

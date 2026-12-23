@@ -21,6 +21,15 @@ const adminCharactersHandler = lazyApiRoute(() => import('./root/admin-character
 const adminPoolPushHandler = lazyApiRoute(() => import('./root/admin-pool-push.js'));
 const adminPoolsHandler = lazyApiRoute(() => import('./root/admin-pools.js'));
 const announcementsHandler = lazyApiRoute(() => import('./root/announcements.js'));
+const androidOAuthProvidersHandler = lazyApiRoute(() => import('./root/auth-android.js'), 'androidOAuthProvidersHandler');
+const androidOAuthStartHandler = lazyApiRoute(() => import('./root/auth-android.js'), 'androidOAuthStartHandler');
+const androidOAuthBrowserHandler = lazyApiRoute(() => import('./root/auth-android.js'), 'androidOAuthBrowserHandler');
+const androidOAuthExchangeHandler = lazyApiRoute(() => import('./root/auth-android.js'), 'androidOAuthExchangeHandler');
+const androidOAuthRefreshHandler = lazyApiRoute(() => import('./root/auth-android.js'), 'androidOAuthRefreshHandler');
+const androidOAuthLogoutHandler = lazyApiRoute(() => import('./root/auth-android.js'), 'androidOAuthLogoutHandler');
+const androidOAuthIdentitiesHandler = lazyApiRoute(() => import('./root/auth-android.js'), 'androidOAuthIdentitiesHandler');
+const androidOAuthUnlinkHandler = lazyApiRoute(() => import('./root/auth-android.js'), 'androidOAuthUnlinkHandler');
+const androidOAuthCallbackPageHandler = lazyApiRoute(() => import('./root/auth-android.js'), 'androidOAuthCallbackPageHandler');
 const authEmailActionHandler = lazyApiRoute(() => import('./root/auth-email-action.js'));
 const authIdentityUnlinkHandler = lazyApiRoute(() => import('./root/auth-identities.js'), 'authIdentityUnlinkHandler');
 const authSessionHandler = lazyApiRoute(() => import('./root/auth-session.js'));
@@ -142,6 +151,15 @@ export const API_ROUTE_ENTRIES = [
   ['/api/announcements', announcementsHandler],
   ['/api/auth-account-status', authAccountStatusHandler],
   ['/api/auth-email-action', authEmailActionHandler],
+  ['/api/auth/android/providers', androidOAuthProvidersHandler],
+  ['/api/auth/android/start', androidOAuthStartHandler],
+  ['/api/auth/android/browser', androidOAuthBrowserHandler],
+  ['/api/auth/android/exchange', androidOAuthExchangeHandler],
+  ['/api/auth/android/refresh', androidOAuthRefreshHandler],
+  ['/api/auth/android/logout', androidOAuthLogoutHandler],
+  ['/api/auth/android/identities', androidOAuthIdentitiesHandler],
+  ['/api/auth/android/identities/unlink', androidOAuthUnlinkHandler],
+  ['/api/auth/android/callback', androidOAuthCallbackPageHandler],
   ['/api/auth/oauth/github/callback', githubOAuthCallbackHandler],
   ['/api/auth/oauth/github/start', githubOAuthStartHandler],
   ['/api/auth/oauth/linuxdo/callback', linuxdoOAuthCallbackHandler],

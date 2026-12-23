@@ -169,28 +169,15 @@ async function loadSession(adminClient, sessionTokenHash, { touch = true } = {})
   };
 }
 
-async function loadSnapshot(adminClient, sessionTokenHash = '') {
-  const [{ data: campaign, error: campaignError }, { count, error: countError }] = await Promise.all([
-    adminClient.from('summer_lottery_campaigns').select('*').eq('id', CAMPAIGN_ID).maybeSingle(),
-    adminClient.from('summer_lottery_entries').select('id', { count: 'exact', head: true }).eq('campaign_id', CAMPAIGN_ID).eq('eligible', true),
-  ]);
-  if (campaignError) throw campaignError;
-  if (countError) throw countError;
-  if (!campaign) {
-    const error = new Error('campaign_not_found');
-    error.code = 'campaign_not_found';
-    throw error;
-  }
-
-  const loadedSession = await loadSession(adminClient, sessionTokenHash);
+async function loadOwnLotteryParticipation(adminClient, campaign, ownerId) {
   let entry = null;
   let ownWinner = null;
-  if (loadedSession?.user?.id) {
+  if (ownerId) {
     const { data: entryRow, error: entryError } = await adminClient
       .from('summer_lottery_entries')
       .select('id,public_id,entry_number,eligible,created_at')
-      .eq('campaign_id', CAMPAIGN_ID)
-      .eq('user_id', loadedSession.user.id)
+      .eq('campaign_id', campaign.id)
+      .eq('user_id', ownerId)
       .maybeSingle();
     if (entryError) throw entryError;
     entry = entryRow ? {
@@ -208,8 +195,8 @@ async function loadSnapshot(adminClient, sessionTokenHash = '') {
         const { data: winner, error: winnerError } = await adminClient
           .from('summer_lottery_winners')
           .select('prize_tier,winner_order,claim_status')
-          .eq('campaign_id', CAMPAIGN_ID)
-          .eq('user_id', loadedSession.user.id)
+          .eq('campaign_id', campaign.id)
+          .eq('user_id', ownerId)
           .maybeSingle();
         if (winnerError) throw winnerError;
         ownWinner = winner ? {
@@ -220,6 +207,42 @@ async function loadSnapshot(adminClient, sessionTokenHash = '') {
       }
     }
   }
+  return { entry, ownWinner };
+}
+
+export async function loadCurrentLotteryParticipation(adminClient, ownerId) {
+  const { data: campaign, error } = await adminClient.from('summer_lottery_campaigns')
+    .select('id,drawn_at').eq('id', CAMPAIGN_ID).maybeSingle();
+  if (error) throw error;
+  if (!campaign) return null;
+  const { entry, ownWinner } = await loadOwnLotteryParticipation(adminClient, campaign, ownerId);
+  return {
+    campaignId: campaign.id,
+    entry: entry && {
+      publicId: entry.publicId,
+      entryNumber: entry.entryNumber,
+      eligible: entry.eligible,
+      createdAt: entry.createdAt,
+    },
+    ownWinner,
+  };
+}
+
+async function loadSnapshot(adminClient, sessionTokenHash = '') {
+  const [{ data: campaign, error: campaignError }, { count, error: countError }] = await Promise.all([
+    adminClient.from('summer_lottery_campaigns').select('*').eq('id', CAMPAIGN_ID).maybeSingle(),
+    adminClient.from('summer_lottery_entries').select('id', { count: 'exact', head: true }).eq('campaign_id', CAMPAIGN_ID).eq('eligible', true),
+  ]);
+  if (campaignError) throw campaignError;
+  if (countError) throw countError;
+  if (!campaign) {
+    const error = new Error('campaign_not_found');
+    error.code = 'campaign_not_found';
+    throw error;
+  }
+
+  const loadedSession = await loadSession(adminClient, sessionTokenHash);
+  const { entry, ownWinner } = await loadOwnLotteryParticipation(adminClient, campaign, loadedSession?.user?.id);
 
   let publicWinners = [];
   if (campaign.drawn_at) {

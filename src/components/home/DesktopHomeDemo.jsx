@@ -132,7 +132,7 @@ function Avatar({ name }) {
   );
 }
 
-export default function DesktopHomeDemo({ mobile = false, unreadCount = 0, onOpenMessages, onUseClassicHome }) {
+export default function DesktopHomeDemo({ mobile = false, unreadCount = 0, onOpenMessages, onUseClassicHome, onOpenPool }) {
   const { t, locale, isEnglish } = useI18n();
   const tt = (zh, en) => (isEnglish ? en : zh);
   const location = useLocation();
@@ -362,6 +362,9 @@ export default function DesktopHomeDemo({ mobile = false, unreadCount = 0, onOpe
                       <span>
                         {dateLabel(pool.startDate)} — {pool.endDate ? dateLabel(pool.endDate) : pool.endLabel}
                       </span>
+                      {onOpenPool && pool.id && <button type="button" className="dh-text-action ml-auto min-h-11"
+                        aria-label={`${tt('卡池详情', 'Banner details')} · ${nameOf(pool)}`}
+                        onClick={() => onOpenPool(pool.id)}>{tt('卡池详情', 'Banner details')} <ArrowRight size={13} /></button>}
                     </div>
                   </div>
                 </article>
@@ -386,7 +389,7 @@ export default function DesktopHomeDemo({ mobile = false, unreadCount = 0, onOpe
           aria-label={tt('轮换计划', 'Rotation schedule')}
         >
           {schedule.length ? (
-            <RotationScheduleCard poolSchedule={schedule} versionSections={sections} now={now} />
+            <RotationScheduleCard poolSchedule={schedule} versionSections={sections} now={now} onOpenPool={onOpenPool} />
           ) : (
             <div className="dh-empty">{tt('后续轮换暂未公布', 'Upcoming banners have not been announced')}</div>
           )}

@@ -66,6 +66,20 @@ describe('standalone HTTP adapter', () => {
     expect(await response.text()).not.toContain('secret');
     expect(response.headers.get('cache-control')).toBe('no-store');
   });
+  it('routes the Android browser callback and serves only the public association file', async () => {
+    await mkdir(path.join(root, 'dist/.well-known'));
+    await writeFile(path.join(root, 'dist/.well-known/assetlinks.json'), '[]');
+    await writeFile(path.join(root, 'dist/.well-known/internal.json'), '[]');
+    const asset = await fetch(origin + '/.well-known/assetlinks.json');
+    expect(asset.status).toBe(200);
+    expect(asset.headers.get('content-type')).toContain('application/json');
+    expect((await fetch(origin + '/.well-known/internal.json')).status).toBe(404);
+
+    const callback = await fetch(origin + '/auth/android/callback?code=test-code&state=test-state');
+    expect(await callback.json()).toMatchObject({ query: { code: 'test-code', state: 'test-state' } });
+    expect(callback.headers.get('cache-control')).toBe('no-store');
+    expect(handler.mock.lastCall[0].url).toBe('/api/auth/android/callback?code=test-code&state=test-state');
+  });
   it('serves OCR ES modules as JavaScript so browser module imports are allowed', async () => {
     await mkdir(path.join(root, 'dist/ocr/xhh'), { recursive: true });
     await writeFile(path.join(root, 'dist/ocr/xhh/paddleocr.mjs'), 'export const ready = true');

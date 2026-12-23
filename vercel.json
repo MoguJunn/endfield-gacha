@@ -78,6 +78,19 @@
       "headers": [
         { "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }
       ]
+    },
+    {
+      "source": "/auth/android/callback",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store" },
+        { "key": "Referrer-Policy", "value": "no-referrer" }
+      ]
+    },
+    {
+      "source": "/.well-known/assetlinks.json",
+      "headers": [
+        { "key": "Content-Type", "value": "application/json" }
+      ]
     }
   ],
   "crons": [
@@ -96,6 +109,7 @@
   ],
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/router?__path=/$1" },
+    { "source": "/auth/android/callback", "destination": "/api/router?__path=/auth/android/callback" },
     { "source": "/lottery", "destination": "/lottery/index.html" },
     { "source": "/lottery/", "destination": "/lottery/index.html" },
     { "source": "/lottery/archive/:campaignId", "destination": "/lottery/index.html" },
