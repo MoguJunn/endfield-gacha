@@ -48,7 +48,7 @@
 
 官方前瞻和版本导览共用社区活动区的版本页。`ACTIVE_VERSION_PREVIEW` 分别配置直播开始和卡片展示截止时刻。`VersionPreviewCard.jsx` 按北京时间显示节目时间，开播后将倒计时切换为播出提示，保留直播间入口。展示截止时，已打开的首页也会切回 `VersionBriefingCard`。
 
-「周年庆典 & 2.0 版本前瞻特别节目」定于北京时间 **2026 年 12 月 29 日 19:30** 开播。本站暂定 12 月 30 日 00:00 恢复版本导览，官方尚未公布直播结束时间。若提前发布回顾，可按[上期官方回顾](https://www.bilibili.com/video/BV1pvyhzdER5/)的做法调整展示截止时刻。
+「周年庆典 & 2.0 全面革新版本前瞻特别节目」定于北京时间 **2026 年 12 月 29 日 19:30** 开播。本站暂定 12 月 30 日 00:00 恢复版本导览，官方尚未公布直播结束时间。若提前发布回顾，可按[上期官方回顾](https://www.bilibili.com/video/BV1pvyhzdER5/)的做法调整展示截止时刻。
 
 导览默认链接至官网 `version_briefing/latest?source_from=official`，按中文版本名匹配官网公告封面。VERSION 8 的公告 `5970` 使用指定的 B 站官方封面与 `source_from=bilibili` 链接。即使公告流暂未返回该条，已发布记录仍可用于展示；更晚的官方导览可替换它。封面加载失败时保留文字及链接，奖励条件以官方说明为准。 [VERSION 8 官方公告](https://endfield.hypergryph.com/news/5970)
 

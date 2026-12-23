@@ -1,9 +1,16 @@
 import { SPRING_PREVIEW_CN_LIVE_URL as OFFICIAL_CN_LIVE_URL } from './community.js';
 
+const versionNumber = '2.0';
+const versionLabel = '全面革新版本';
+const versionLabelEn = 'Version Preview';
+
 // The program listing gives the broadcast time in UTC+8, not a release date.
 export const ACTIVE_VERSION_PREVIEW = Object.freeze({
-  title: '周年庆典 & 2.0 版本前瞻特别节目',
-  titleEn: '1st Anniversary & Version 2.0 Special Program',
+  versionNumber,
+  versionLabel,
+  versionLabelEn,
+  title: `周年庆典 & ${versionNumber} ${versionLabel}前瞻特别节目`,
+  titleEn: `1st Anniversary & ${versionNumber} ${versionLabelEn} Special Program`,
   startsAt: '2026-12-29T19:30:00+08:00',
   // Local display cutoff only. No official end time has been announced.
   endsAt: '2026-12-30T00:00:00+08:00',

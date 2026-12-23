@@ -17,10 +17,11 @@ describe('community special program and briefing lifecycle', () => {
     render(<CommunityActivitySection />);
     expect(screen.getByRole('button', { name: '第2页：前瞻' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('timer')).toHaveTextContent('00天00时00分01秒');
-    const article = screen.getByRole('article', { name: '周年庆典 & 2.0 版本前瞻特别节目' });
+    const article = screen.getByRole('article', { name: '周年庆典 & 2.0 全面革新版本前瞻特别节目' });
     expect(screen.getByRole('heading', { name: ACTIVE_VERSION_PREVIEW.title })).toBeInTheDocument();
     expect(article).toHaveTextContent('周年庆典');
-    expect(article).toHaveTextContent('2.0');
+    expect(screen.getByText('2.0 全面革新版本前瞻')).toBeInTheDocument();
+    expect(screen.getByText('全面革新版本')).toHaveTextContent('2.0全面革新版本');
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
     expect(article.querySelector('time')).toHaveAttribute('datetime', '2026-12-29T19:30:00+08:00');
     expect(screen.getByText('12.29')).toBeInTheDocument();

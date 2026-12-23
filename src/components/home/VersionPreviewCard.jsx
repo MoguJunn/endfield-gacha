@@ -51,14 +51,16 @@ export default function VersionPreviewCard({ preview = ACTIVE_VERSION_PREVIEW })
         <div className="version-preview__brand" aria-hidden="true">ARKNIGHTS<br /><b>ENDFIELD</b></div>
         <div className="version-preview__lockup">
           <div className="version-preview__edition">{tt('周年庆典', '1ST ANNIVERSARY')}</div>
-          <div className="version-preview__program-mark"><b>2.0</b>{tt('全面革新版本', 'VERSION PREVIEW')}</div>
+          <div className="version-preview__program-mark uppercase">
+            <b>{preview.versionNumber}</b>{tt(preview.versionLabel, preview.versionLabelEn)}
+          </div>
           <h3 aria-label={title}>{tt('前瞻特别节目', 'SPECIAL PROGRAM')}</h3>
         </div>
         <div className="version-preview__art-footer" aria-hidden="true"><b>1<sup>ST</sup></b> ENDFIELD INDUSTRIES</div>
       </div>
       <div className="version-preview__details">
         <div className="version-preview__schedule">
-          <span className="version-preview__eyebrow">{tt('周年庆典特别节目', 'ANNIVERSARY LIVE')}</span>
+          <span className="version-preview__eyebrow">{tt(`${preview.versionNumber} ${preview.versionLabel}前瞻`, 'ANNIVERSARY LIVE')}</span>
           <time dateTime={preview.startsAt}><b>{date.month}.{date.day}</b><span>{date.hour}:{date.minute}</span><small>{tt('北京时间', 'UTC+8')} · {date.year}</small></time>
         </div>
         <div className="version-preview__countdown">
